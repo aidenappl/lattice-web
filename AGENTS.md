@@ -47,7 +47,7 @@ Versions are pinned in `package.json` (`version: 0.0.2`, `private: true`).
 
 | Area | Choice | Version | Notes |
 |------|--------|---------|-------|
-| Framework | **Next.js** | `^16.2.4` | App Router only, `output: "standalone"` |
+| Framework | **Next.js** | `^16.5.1` | App Router only, `output: "standalone"` |
 | UI runtime | **React** / react-dom | `19.2.3` (exact) | React 19 |
 | Language | **TypeScript** | `^5` | `"strict": true`, `noEmit`, path alias `@/* → ./src/*` |
 | State | **Redux Toolkit** + react-redux | `@reduxjs/toolkit ^2.11.2`, `react-redux ^9.2.0` | 5 slices, typed hooks |
@@ -62,7 +62,7 @@ Versions are pinned in `package.json` (`version: 0.0.2`, `private: true`).
 | Telemetry | **`@aidenappleby/monitor-js`** | `^1.2.0` | browser + server errors, failed API calls and navigation → Monitor (see *Operations*). 1.2.0 is the first version that strips query strings from reported URLs |
 | Fonts | **Inter Tight** + **JetBrains Mono** | via `next/font/google` | CSS vars `--font-inter-tight`, `--font-jetbrains-mono` |
 | Tests | **Vitest** + Testing Library | `vitest ^4.1.5`, `@testing-library/react ^16.3.2`, `jsdom ^29.0.2` | jsdom env, `src/test/setup.ts` |
-| Lint | **ESLint** + `eslint-config-next` | `eslint ^9`, config `16.1.6` | `npm run lint` (`eslint`) with the flat config `eslint.config.mjs` — see *Verification* for the React Compiler rules |
+| Lint | **ESLint** + `eslint-config-next` | `eslint ^9`, config `16.5.1` | `npm run lint` (`eslint`) with the flat config `eslint.config.mjs` — see *Verification* for the React Compiler rules |
 
 > **README drift note:** the current `README.md` claims **ReactFlow 12**
 > (`@xyflow/react`) and **Geist** fonts. Neither matches the code — topology uses **dagre + a
@@ -636,7 +636,7 @@ subject carries the marker.
   `build: ../lattice-web`; with `build:` the pull is a no-op and self-update silently does nothing
   (see the comment at `lattice-api/docker-compose.yml:41-43`). `LATTICE_WEB_TAG` lives in the
   compose `.env` and is written by a versioned `lattice_update_web`.
-- **Container:** `node:20-alpine`, two-stage build, `output: "standalone"`, non-root `nextjs`
+- **Container:** `node:24-alpine`, two-stage build, `output: "standalone"`, non-root `nextjs`
   user (UID 1001), `EXPOSE 3000`, `PORT=3000`, `HOSTNAME=0.0.0.0`, `CMD ["node", "server.js"]` (the
   Next.js **standalone** `server.js`, distinct from the repo-root dev `server.js`).
 - **Healthcheck:** Docker `HEALTHCHECK` hits `GET /api/health` (`→ {status:"ok"}`) every 30 s. Keep
