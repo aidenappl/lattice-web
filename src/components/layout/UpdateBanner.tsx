@@ -107,7 +107,12 @@ export function UpdateBanner() {
 
   const handleUpdateWeb = async () => {
     setUpdatingWeb(true);
-    const res = await reqUpdateWeb();
+    const res = await reqUpdateWeb(info.web.latest || undefined);
+    if (res.success && res.data?.recreated === false) {
+      toast(`Web not restarted: ${res.message}`);
+      setUpdatingWeb(false);
+      return;
+    }
     if (res.success) {
       const toastId = toast.loading(
         "Web container restarting — waiting for it to come back...",
@@ -155,9 +160,14 @@ export function UpdateBanner() {
     setUpdatingAPI(true);
     const toastId = toast.loading("Pulling latest API image and restarting...");
     try {
-      const res = await reqUpdateAPI();
+      const res = await reqUpdateAPI(info.api.latest || undefined);
       if (!res.success && "error_message" in res) {
         toast.error(`API update failed: ${res.error_message}`, { id: toastId });
+        setUpdatingAPI(false);
+        return;
+      }
+      if (res.success && res.data?.recreated === false) {
+        toast(`API not restarted: ${res.message}`, { id: toastId });
         setUpdatingAPI(false);
         return;
       }

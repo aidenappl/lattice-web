@@ -70,17 +70,33 @@ export const reqRefreshVersions = () =>
         url: "/admin/versions/refresh",
     });
 
-export const reqUpdateAPI = () =>
-    fetchApi<{ service: string; pull: string; up: string }>({
+// version pins the compose tag to a release. Without it the API pulls
+// whatever tag compose already names, which is a no-op when that tag is
+// pinned to the running version.
+export type SelfUpdateResult = {
+    service: string;
+    image?: string;
+    status?: string;
+    recreated?: boolean;
+    hint?: string;
+};
+
+export const reqUpdateAPI = (version?: string) =>
+    fetchApi<SelfUpdateResult>({
         method: "POST",
         url: "/admin/update/api",
+        params: version ? { version } : undefined,
         timeout: 120000,
     });
 
-export const reqUpdateWeb = () =>
-    fetchApi<{ service: string; pull: string; up: string }>({
+// version pins the compose tag to a release. Without it the API pulls
+// whatever tag compose already names, which is a no-op when that tag is
+// pinned to the running version.
+export const reqUpdateWeb = (version?: string) =>
+    fetchApi<SelfUpdateResult>({
         method: "POST",
         url: "/admin/update/web",
+        params: version ? { version } : undefined,
         timeout: 120000,
     });
 
