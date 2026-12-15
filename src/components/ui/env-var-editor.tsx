@@ -27,6 +27,8 @@ interface EnvVarEditorProps {
   highlightVar?: string;
   onClearHighlight?: () => void;
   referencedVars?: Set<string>;
+  /** Per key, the compose services whose `${KEY}` reference uses it (APL-669). */
+  varServices?: Map<string, string[]>;
   /** Keys the API treats as secret: masked here and "***" for non-admins. */
   secretKeys?: Set<string>;
   /** Shows a lock toggle per row when given. */
@@ -85,6 +87,7 @@ export function EnvVarEditor({
   highlightVar,
   onClearHighlight,
   referencedVars,
+  varServices,
   secretKeys,
   onToggleSecret,
   canUnmarkSecrets = true,
@@ -337,6 +340,16 @@ export function EnvVarEditor({
                         unused
                       </span>
                     )}
+                    {!isUnused &&
+                      (varServices?.get(row.key.trim()) ?? []).map((svc) => (
+                        <span
+                          key={svc}
+                          className="text-[9px] font-mono text-muted bg-surface-elevated rounded px-1.5 py-0.5 mr-1 shrink-0 max-w-[10rem] truncate"
+                          title={`$\{${row.key.trim()}\} is referenced by ${svc}`}
+                        >
+                          {svc}
+                        </span>
+                      ))}
                   </div>
                   <div className="flex items-center border-r border-border-subtle min-w-0">
                     <input

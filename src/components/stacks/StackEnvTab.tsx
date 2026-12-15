@@ -5,6 +5,44 @@ import { EnvVarEditor } from "@/components/ui/env-var-editor";
 import { Button } from "@/components/ui/button";
 import { reqGetGlobalEnvVars } from "@/services/admin.service";
 import type { GlobalEnvVar } from "@/types";
+import { composeEnvRefs, TOP_LEVEL, undefinedRefs } from "@/lib/compose-refs";
+
+function UnsetBox({
+  title,
+  keys,
+  servicesOf,
+  children,
+}: {
+  title: string;
+  keys: string[];
+  servicesOf: (key: string) => string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mb-4 rounded-lg border border-failed/30 bg-failed/5 p-3">
+      <p className="text-xs text-failed font-medium mb-1.5">{title}</p>
+      <ul className="space-y-0.5">
+        {keys.map((key) => (
+          <li key={key} className="text-[11px] font-mono text-secondary">
+            {key}
+            <span className="text-muted"> &larr; {servicesOf(key)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[10px] text-muted mt-1.5">{children}</p>
+    </div>
+  );
+}
+
+function envKeys(raw: string): string[] {
+  if (!raw.trim()) return [];
+  try {
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === "object" && !Array.isArray(obj) ? Object.keys(obj) : [];
+  } catch {
+    return [];
+  }
+}
 
 interface StackEnvTabProps {
   envVars: string;
@@ -43,22 +81,27 @@ export function StackEnvTab({
     });
   }, []);
 
-  // Extract all ${VAR} references from compose YAML + global var keys
+  // Which compose services reference each ${VAR} (APL-669).
+  const composeRefs = useMemo(() => composeEnvRefs(composeYaml), [composeYaml]);
+
+  // Referenced in compose, plus global var keys (inherited, so always "in use").
   const referencedVars = useMemo(() => {
-    const refs = new Set<string>();
-    if (composeYaml) {
-      const regex = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-      let match;
-      while ((match = regex.exec(composeYaml)) !== null) {
-        refs.add(match[1]);
-      }
-    }
-    // Global vars are always "in use" — they're inherited, not stack-specific
-    for (const gv of globalVars) {
-      refs.add(gv.key);
-    }
+    const refs = new Set<string>(composeRefs.byVar.keys());
+    for (const gv of globalVars) refs.add(gv.key);
     return refs;
-  }, [composeYaml, globalVars]);
+  }, [composeRefs, globalVars]);
+
+  // Referenced but defined nowhere: the container gets the literal text.
+  // Referenced but defined nowhere. `${VAR:?}` fails the deploy; a plain
+  // `${VAR}` reaches the container as literal text; fallback forms are fine.
+  const unset = useMemo(
+    () =>
+      globalLoading
+        ? { required: [], literal: [] }
+        : undefinedRefs(composeRefs, [...envKeys(envVars), ...globalVars.map((g) => g.key)]),
+    [composeRefs, envVars, globalVars, globalLoading],
+  );
+  const servicesOf = (key: string) => (composeRefs.byVar.get(key) ?? []).join(", ");
 
   return (
     <div className="card p-5">
@@ -107,12 +150,42 @@ export function StackEnvTab({
       <h2 className="text-sm font-medium text-primary mb-4">
         Stack Environment Variables
       </h2>
+      {unset.required.length > 0 && (
+        <UnsetBox
+          title={`Required by compose but not set (${unset.required.length})`}
+          keys={unset.required}
+          servicesOf={servicesOf}
+        >
+          The next deploy fails with a 400 until these have a value:{" "}
+          <code className="font-mono">{"${VAR:?}"}</code> /{" "}
+          <code className="font-mono">{"${VAR?}"}</code> require it.
+        </UnsetBox>
+      )}
+      {unset.literal.length > 0 && (
+        <UnsetBox
+          title={`Referenced in compose but not set (${unset.literal.length})`}
+          keys={unset.literal}
+          servicesOf={servicesOf}
+        >
+          Add a value below or remove the reference: an unset{" "}
+          <code className="font-mono">{"${VAR}"}</code> reaches the container as
+          literal text. Fallback forms like{" "}
+          <code className="font-mono">{"${VAR:-default}"}</code> are fine unset.
+        </UnsetBox>
+      )}
+      {composeRefs.parseFailed && (
+        <p className="mb-3 text-[10px] text-amber-400/80">
+          The compose YAML doesn&apos;t parse, so references can&apos;t be traced to
+          services ({TOP_LEVEL} shown instead).
+        </p>
+      )}
       <EnvVarEditor
         value={envVars}
         onChange={onChange}
         highlightVar={highlightVar}
         onClearHighlight={onClearHighlight}
         referencedVars={referencedVars}
+        varServices={composeRefs.byVar}
         secretKeys={secretKeys}
         onToggleSecret={userCanEdit ? onToggleSecret : undefined}
         canUnmarkSecrets={canUnmarkSecrets}
