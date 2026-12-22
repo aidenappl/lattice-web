@@ -52,3 +52,4 @@ export type ApiError = {
 };
 export * from "./server.types";
 export * from "./vm.types";
+export * from "./serverop.types";
