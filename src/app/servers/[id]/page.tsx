@@ -164,7 +164,7 @@ export default function ServerDetailPage() {
           {tab === "vms" && <ServerVMsTab vms={vms} live={detail.live?.metrics.vms ?? null} serverID={id} canCreate={admin} />}
           {tab === "storage" && <ServerStorageTab inventory={inventory?.data ?? null} report={capacity?.report?.data ?? null} forecast={forecast} storagePath={s.vm_storage_path} />}
           {tab === "network" && <ServerNetworkTab inventory={inventory?.data ?? null} live={detail.live?.metrics ?? null} />}
-          {tab === "updates" && <ServerUpdatesTab server={s} updates={updates} />}
+          {tab === "updates" && <ServerUpdatesTab server={s} updates={updates} canOperate={admin} />}
           {tab === "services" && <ServerServicesTab health={health} />}
           {tab === "settings" && admin && (
             <ServerSettingsTab

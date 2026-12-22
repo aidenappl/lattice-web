@@ -1,0 +1,224 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import toast from "react-hot-toast";
+import type { ServerOpKind, ServerOpPlanEntry, ServerOpPlans, ServerOpRefusal } from "@/types";
+import { Modal } from "@/components/ui/modal";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { reqPlanRollingPatch, reqPlanServerOp, reqRunRollingPatch, reqRunServerOp } from "@/services/serverops.service";
+import { kbLink } from "@/lib/servers";
+import { confirmMatches, formatDuration, runRefusals, stuckItems } from "@/lib/serverops";
+import { ToneText } from "@/components/servers/ServerUI";
+
+function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: boolean }) {
+  const p = entry.plan;
+  const updates = p.updates ?? [];
+  const workers = p.workers ?? [];
+  const unmanaged = p.unmanaged_vms ?? [];
+  return (
+    <section className="rounded-md border border-border p-3 space-y-3 text-sm" aria-label={`Plan for ${p.server_name}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-primary font-medium">{p.server_name}</span>
+        <span className="text-xs">
+          {p.ready ? <ToneText tone="ok">ready</ToneText> : <ToneText tone="crit">blocked</ToneText>}
+          <span className="text-muted"> · est. downtime {formatDuration(p.estimated_downtime.total_s)}</span>
+        </span>
+      </div>
+
+      {p.kind === "patch" ? (
+        <div>
+          <div className="text-[11px] uppercase tracking-wider text-muted">Updates ({updates.length}){p.reboot_required && " · reboot"}</div>
+          {updates.length === 0 ? <div className="text-xs text-secondary">Nothing to install: the run skips the reboot.</div> : (
+            <ul className="text-xs text-secondary space-y-0.5 max-h-32 overflow-auto">
+              {updates.map((u) => {
+                const kb = kbLink(u.title);
+                return (
+                  <li key={u.id}>
+                    {u.title}
+                    {kb && <a href={kb.url} target="_blank" rel="noopener noreferrer" className="ml-1 text-info hover:underline">{kb.kb} ↗</a>}
+                    {u.severity && <ToneText tone={u.severity.toLowerCase() === "critical" ? "crit" : "warn"} className="ml-1">{u.severity}</ToneText>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div className="text-xs text-secondary">
+          Licence: {p.licence?.name ?? "unknown"} · expires {p.licence?.expires_at ? new Date(p.licence.expires_at).toLocaleDateString() : "—"} · rearms left {p.licence?.rearms_remaining ?? "—"}
+        </div>
+      )}
+
+      <div>
+        <div className="text-[11px] uppercase tracking-wider text-muted">Going down</div>
+        {(p.managed_vms ?? []).length === 0 && workers.length === 0 ? <div className="text-xs text-secondary">No Lattice VMs or workers on this server.</div> : (
+          <ul className="text-xs space-y-1.5">
+            {workers.map((w) => (
+              <li key={w.worker_id}>
+                <Link href={`/workers/${w.worker_id}`} className="text-primary hover:text-info">{w.name}</Link>
+                {w.vm_id && <Link href={`/vms/${w.vm_id}`} className="text-muted hover:text-info"> · VM #{w.vm_id}</Link>}
+                {!w.connected && <span className="text-muted"> · offline</span>}
+                {(w.stacks ?? []).length === 0 && (w.databases ?? []).length === 0 && <span className="text-muted"> · nothing running</span>}
+                <ul className="pl-3 mt-0.5 space-y-0.5">
+                  {(w.stacks ?? []).map((s) => (
+                    <li key={s.stack_id}>
+                      <Link href={`/stacks/${s.stack_id}`} className="text-info hover:underline">{s.name}</Link>{" "}
+                      {s.movable ? <ToneText tone="warn">movable</ToneText> : <ToneText tone="crit">can&apos;t move</ToneText>}
+                      {(s.reasons ?? []).length > 0 && <span className="text-muted"> · {s.reasons!.join("; ")}</span>}
+                      {(s.targets ?? []).length > 0 && (
+                        <span className="text-secondary"> · to {s.targets!.map((t) => `${t.worker_name}${t.in_rolling_set && rolling ? " (in this run)" : ""}`).join(", ")}</span>
+                      )}
+                      {s.only_targets_in_rolling_set && <ToneText tone="warn"> · only targets are in this run</ToneText>}
+                    </li>
+                  ))}
+                  {(w.databases ?? []).map((d) => <li key={d} className="text-secondary">database {d} <ToneText tone="crit">blocks</ToneText></li>)}
+                </ul>
+              </li>
+            ))}
+            {(p.managed_vms ?? []).filter((v) => v.worker_id == null).map((v) => (
+              <li key={v.vm_id}><Link href={`/vms/${v.vm_id}`} className="text-primary hover:text-info">{v.name}</Link> <span className="text-muted">({v.state})</span></li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {unmanaged.length > 0 && (
+        <div>
+          <div className="text-[11px] uppercase tracking-wider text-muted">Unmanaged VMs (go down with the host)</div>
+          <ul className="text-xs text-secondary">
+            {unmanaged.map((v) => <li key={v.hv_id}>{v.name} <span className={v.running ? "text-pending" : "text-muted"}>({v.state})</span></li>)}
+          </ul>
+        </div>
+      )}
+
+      {(p.blockers ?? []).length > 0 && (
+        <ul className="text-xs text-failed list-disc pl-4" role="list" aria-label="Blockers">
+          {p.blockers!.map((b) => <li key={b}>{b}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Refusals({ refusals }: { refusals: Record<string, ServerOpRefusal> }) {
+  return (
+    <div role="alert" className="rounded-md border border-failed/40 bg-failed/10 p-3 text-xs space-y-2">
+      <div className="text-failed font-medium">The run was refused</div>
+      {Object.entries(refusals).map(([name, r]) => (
+        <div key={name}>
+          <div className="text-primary">{name}: <span className="text-secondary">{r.reason}</span></div>
+          <ul className="pl-4 list-disc text-secondary">
+            {(r.blockers ?? []).map((b) => <li key={b}>{b}</li>)}
+            {stuckItems(r).map((i) => (
+              <li key={`${i.kind}-${i.name}`}>
+                {i.kind === "stack" && i.stackID ? <Link href={`/stacks/${i.stackID}`} className="text-info hover:underline">{i.name}</Link> : `database ${i.name}`}
+                {" on "}<Link href={`/workers/${i.workerID}`} className="hover:text-info">{i.worker}</Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Plan → review → typed confirmation → run, for one server (patch or rearm)
+ * or a rolling patch over several. Session admin only.
+ */
+export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boolean; onClose: () => void; kind: ServerOpKind; serverIDs: number[] }) {
+  const router = useRouter();
+  const [plans, setPlans] = useState<ServerOpPlans | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [typed, setTyped] = useState<string[]>([]);
+  const [ack, setAck] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [refusals, setRefusals] = useState<Record<string, ServerOpRefusal> | null>(null);
+  const key = serverIDs.join(",");
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const ids = key.split(",").map(Number);
+    void (ids.length > 1 ? reqPlanRollingPatch(ids) : reqPlanServerOp(ids[0], kind)).then((res) => {
+      if (!live) return;
+      if (res.success) {
+        setPlans(res.data);
+        setTyped(res.data.plans.map(() => ""));
+        setPlanError(null);
+      } else setPlanError(res.error_code === 4031 ? "Patching needs an admin signed in through the browser" : res.error_message || "Planning failed");
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, key, kind]);
+
+  const close = () => {
+    setPlans(null);
+    setRefusals(null);
+    setAck(false);
+    setPlanError(null);
+    onClose();
+  };
+
+  const names = plans?.plans.map((e) => e.plan.server_name) ?? [];
+  const needsAck = plans?.plans.some((e) => e.plan.requires_unmanaged_ack) ?? false;
+  const allReady = plans?.plans.every((e) => e.plan.ready) ?? false;
+  const canRun = !!plans && confirmMatches(names, typed) && (!needsAck || ack) && !running;
+  const rolling = (plans?.plans.length ?? 0) > 1;
+  const verb = kind === "rearm" ? "Rearm" : rolling ? "Start rolling patch" : "Patch";
+
+  const run = async () => {
+    if (!plans) return;
+    setRunning(true);
+    setRefusals(null);
+    const res = plans.rolling_id
+      ? await reqRunRollingPatch({ rolling_id: plans.rolling_id, confirm_names: typed, ack_unmanaged_vms: ack })
+      : await reqRunServerOp(plans.plans[0].server_id, kind, { plan_id: plans.plans[0].plan_id, confirm_name: typed[0], ack_unmanaged_vms: ack });
+    setRunning(false);
+    if (res.success) {
+      toast.success(`${kind === "rearm" ? "Rearm" : "Patch"} started`);
+      close();
+      router.push(`/servers/operations/${res.data.operation.id}`);
+      return;
+    }
+    const r = runRefusals(res);
+    if (Object.keys(r).length > 0) setRefusals(r);
+    else toast.error(res.error_message || "The run was refused");
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={close}
+      title={kind === "rearm" ? "Plan licence rearm" : rolling ? `Plan rolling patch (${serverIDs.length} servers)` : "Plan patch"}
+      description={rolling ? "Servers are patched one at a time in this order; a failure cancels the rest." : "Maintenance goes on, Lattice VMs shut down, the host installs and reboots, then everything comes back."}
+      widthClass="max-w-2xl"
+      footer={<><Button variant="ghost" onClick={close}>Cancel</Button><Button variant="destructive" loading={running} disabled={!canRun} onClick={run}>{verb}</Button></>}
+    >
+      {planError ? <div className="text-sm text-failed" role="alert">{planError}</div> : !plans ? <div className="text-sm text-muted">Planning…</div> : (
+        <div className="space-y-3">
+          {plans.plans.map((e) => <PlanSection key={e.plan_id} entry={e} rolling={rolling} />)}
+          {!allReady && <p className="text-xs text-secondary">v1 never moves stacks: move the blocking stacks and databases to another worker (and deploy) first, or the run is refused.</p>}
+          {refusals && <Refusals refusals={refusals} />}
+          {needsAck && (
+            <label className="flex items-start gap-2 text-sm text-secondary">
+              <input type="checkbox" className="mt-1" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+              I understand the running unmanaged VMs go down with the host and Lattice won&apos;t restart them.
+            </label>
+          )}
+          <div className="space-y-2">
+            {names.map((n, i) => (
+              <Input key={n} id={`confirm-${i}`} label={`Type ${n} to confirm`} autoComplete="off" value={typed[i] ?? ""}
+                onChange={(e) => setTyped((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))} />
+            ))}
+          </div>
+          <p className="text-[11px] text-muted">Plan valid until {new Date(plans.plans[0].expires_at).toLocaleTimeString()}; it runs once.</p>
+        </div>
+      )}
+    </Modal>
+  );
+}
