@@ -45,7 +45,10 @@ export type ApiError = {
     error: string;
     error_message: string;
     error_code: number;
+    /** The API's structured detail when it sent one (VM refusals, destroy's stack list). */
+    data?: unknown;
     /** The X-Request-ID of the failed call (the API's echo, else the one sent). */
     request_id?: string;
 };
 export * from "./server.types";
+export * from "./vm.types";
