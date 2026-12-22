@@ -52,6 +52,7 @@ export default function VMsPage() {
     }, [load]),
   );
 
+  const userName = (uid: number) => (uid === user?.id ? (user?.name ?? undefined) : undefined);
   const serverName = useMemo(() => new Map(servers.map((s) => [s.id, s.name])), [servers]);
 
   if (loading) return <PageLoader />;
@@ -95,7 +96,7 @@ export default function VMsPage() {
                     <td className="mono text-xs hidden md:table-cell">{vm.ip ?? "—"}</td>
                     <td className="text-xs hidden lg:table-cell">
                       {timeAgo(vm.created_at)}
-                      <div className="text-[11px] text-muted truncate max-w-[280px]" title={vmCreatedBy(vm)}>{vmCreatedBy(vm)}</div>
+                      <div className="text-[11px] text-muted truncate max-w-[280px]" title={vmCreatedBy(vm, userName)}>{vmCreatedBy(vm, userName)}</div>
                     </td>
                   </tr>
                 ))}

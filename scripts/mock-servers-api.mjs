@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fixture mode for tophatting the Servers pages (APL-924) without a real
+// Fixture mode for tophatting the Servers and VM pages (APL-924, APL-930) without a real
 // lattice-api or Hyper-V host: a tiny HTTP server answering /auth/self (an
 // admin) and every /admin/servers* + /admin/updates route with seeded fake
 // data, in the shapes lattice-api's handlers return. Any other GET answers an
@@ -17,8 +17,8 @@ const iso = (msAgo) => new Date(now - msAgo).toISOString();
 const H = 3_600_000, D = 24 * H;
 
 const servers = [
-  { id: 1, name: "sterling", hostname: "sterling.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2849, edition: "Windows Server 2022 Datacenter Evaluation", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.4.0", capabilities: {}, writable_modules: ["hyperv"], status: "online", last_seen_at: iso(8_000), cpu_overcommit_ratio: 2, ram_reserve_mb: 8192, vm_storage_path: "D:\\Hyper-V", vm_vswitch: "External", maintenance_until: null, updated_at: iso(D), created_at: iso(30 * D), connected: true },
-  { id: 2, name: "waterfall", hostname: "waterfall.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2700, edition: "Windows Server 2022 Standard", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.3.2", capabilities: {}, writable_modules: [], status: "offline", last_seen_at: iso(3 * H), cpu_overcommit_ratio: 1.5, ram_reserve_mb: 4096, vm_storage_path: null, vm_vswitch: null, maintenance_until: iso(-6 * H), updated_at: iso(D), created_at: iso(30 * D), connected: false },
+  { id: 1, name: "sterling", hostname: "sterling.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2849, edition: "Windows Server 2022 Datacenter Evaluation", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.4.0", capabilities: {}, writable_modules: ["hyperv"], status: "online", last_seen_at: iso(8_000), cpu_overcommit_ratio: 2, ram_reserve_mb: 8192, vm_storage_path: "D:\\Hyper-V", vm_vswitch: "External", maintenance_until: null, updated_at: iso(D), created_at: iso(30 * D), agent_provisioning_enabled: true, connected: true },
+  { id: 2, name: "waterfall", hostname: "waterfall.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2700, edition: "Windows Server 2022 Standard", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.3.2", capabilities: {}, writable_modules: [], status: "offline", last_seen_at: iso(3 * H), cpu_overcommit_ratio: 1.5, ram_reserve_mb: 4096, vm_storage_path: null, vm_vswitch: null, maintenance_until: iso(-6 * H), updated_at: iso(D), created_at: iso(30 * D), agent_provisioning_enabled: false, connected: false },
 ];
 
 const vms = {
@@ -171,10 +171,65 @@ const fleet = () => [
   { kind: "worker", id: 5, name: "lattice-vm-13", checked_at: iso(H), check_ok: true, check_error: null, reboot_pending: true, reboot_pending_since: iso(30 * H), last_upgrade_at: iso(2 * D), pending: 0, security_pending: 0, critical_pending: 0, reboot_required: 0 },
 ];
 
+// ---- VMs (APL-930 / APL-929) ----
+const presets = [{ name: "S", vcpu: 2, ram_mb: 4096, disk_gb: 40 }, { name: "M", vcpu: 4, ram_mb: 8192, disk_gb: 80 }, { name: "L", vcpu: 8, ram_mb: 24576, disk_gb: 160 }];
+const steps = (n) => ["clone_image", "resize_disk", "seed_iso", "new_vm", "configure", "start"].slice(0, n).map((st, i) => ({ job_id: "vm-12-create-1", op: "create", step: st, status: "running", at: iso((20 - i) * 60_000) }));
+const vmBase = { image: "ubuntu-2404", mac: "00:15:5D:0A:0B:10", unifi_reservation: null, job_id: "vm-x-create-1", attempt: 1, drift: null, pending_spec: null, created_by_user_id: 1, created_by_token_id: null, agent_session: null, ref: null, plan_id: "plan-fixture", provisioning_at: iso(H), destroyed_at: null, failed_at: null, updated_at: iso(60_000) };
+const vmRows = [
+  { ...vmBase, id: 12, server_id: 1, worker_id: 4, name: "lattice-vm-12", vcpu: 8, ram_mb: 16384, disk_gb: 160, ip: "10.0.20.31", hv_id: vms[1][0].hv_id, status: "online", step: "joined", steps: steps(6), error: null, console_tail: "[  OK  ] Reached target Cloud-init target.\nlattice-runner: joined as worker 4", reason: "CI build capacity", online_at: iso(6 * D), created_at: iso(6 * D) },
+  { ...vmBase, id: 13, server_id: 1, worker_id: 5, name: "lattice-vm-13", vcpu: 8, ram_mb: 16384, disk_gb: 160, ip: "10.0.20.32", hv_id: vms[1][1].hv_id, status: "online", step: "joined", steps: steps(6), error: null, console_tail: null, created_by_user_id: null, created_by_token_id: 7, agent_session: "umber-walrus", ref: "APL-930", reason: "load test for the deploy queue", online_at: iso(2 * D), created_at: iso(2 * D) },
+  { ...vmBase, id: 15, server_id: 1, worker_id: null, name: "lattice-vm-15", vcpu: 4, ram_mb: 8192, disk_gb: 80, ip: "10.0.20.35", hv_id: null, status: "provisioning", step: "configure", steps: steps(5), error: null, console_tail: "Hyper-V: VM lattice-vm-15 created\nSetting processor count 4\nSetting memory 8192 MB\nAttaching seed.iso", reason: "preview environments", online_at: null, created_at: iso(4 * 60_000) },
+  { ...vmBase, id: 16, server_id: 2, worker_id: null, name: "lattice-vm-16", vcpu: 2, ram_mb: 4096, disk_gb: 40, ip: null, hv_id: null, status: "failed", step: "awaiting_join", steps: steps(6), error: "awaiting_join: runner did not join within 15 minutes", console_tail: "cloud-init[812]: url_helper.py: Calling 'http://169.254.169.254' failed\ncloud-init[812]: lattice-runner install: could not resolve lattice-api", attempt: 2, created_by_user_id: null, created_by_token_id: 7, agent_session: "umber-walrus", ref: "APL-931", reason: "smoke test", online_at: null, failed_at: iso(10 * 60_000), created_at: iso(40 * 60_000) },
+];
+const plan = (body) => {
+  const spec = { vcpu: body.vcpu ?? 4, ram_mb: body.ram_mb ?? 8192, disk_gb: body.disk_gb ?? 80 };
+  const sid = body.server_id === "auto" || body.server_id == null ? 1 : Number(body.server_id);
+  const c = capacity(sid);
+  const ramFree = c.memory_allocatable_mb - c.memory_allocated_mb;
+  const fit = spec.ram_mb > ramFree ? "no_fit" : spec.vcpu > c.vcpu_free ? "fits_overcommit" : "fits";
+  const name = servers.find((s) => s.id === sid).name;
+  return {
+    plan_id: fit === "no_fit" ? null : "plan-" + spec.vcpu + "-" + spec.ram_mb, fit, placement: { server_id: sid, server_name: name, fit },
+    detail: { fit, vcpu_budget: c.vcpu_budget, vcpu_allocated: c.vcpu_allocated, vcpu_free: c.vcpu_free, memory_free_mb: ramFree, disk_free_gb: 610,
+      reasons: fit === "no_fit" ? [`needs ${spec.ram_mb} MB RAM, ${ramFree} MB free`] : [] },
+    alternatives: fit === "no_fit" ? { shrink_to: { vcpu: Math.min(spec.vcpu, 4), ram_mb: Math.floor(ramFree / 4096) * 4096, disk_gb: spec.disk_gb },
+      servers: [{ server_id: 2, server_name: "waterfall", fit: "fits" }], stopped_vms: [{ name: "build-scratch", hv_id: vms[1][3].hv_id, memory_mb: 4096, vcpus: 2, managed: false }] } : {},
+    spec: { ...spec, server_id: sid, image: body.image }, expires_at: fit === "no_fit" ? null : new Date(now + 10 * 60_000).toISOString(),
+  };
+};
+const agentProv = { enabled: true, host_share: 0.25, circuit_open: false, limits: { creates_per_hour: 3, circuit_failures: 2, circuit_window_s: 3600 } };
+const tokens = [{ id: 7, user_id: 1, name: "relay agents", scopes: "read,servers:read,vms:plan,vms:create", expires_at: iso(-80 * D), last_used_at: iso(60_000), active: true, updated_at: iso(D), inserted_at: iso(10 * D) },
+  { id: 8, user_id: 1, name: "ci", scopes: null, expires_at: null, last_used_at: iso(H), active: true, updated_at: iso(D), inserted_at: iso(40 * D) }];
+const quota = (id) => ({ token_id: id, max_vms: 3, max_vcpu: 16, max_ram_mb: 32768, max_disk_gb: 400, allowed_images: id === 7 ? ["ubuntu-2404"] : null, allow_overcommit: false, default: id !== 7, updated_by: 1, updated_at: iso(D),
+  used: id === 7 ? { vms: 2, vcpu: 10, ram_mb: 20480, disk_gb: 200 } : { vms: 0, vcpu: 0, ram_mb: 0, disk_gb: 0 } });
+
+function vmRoute(method, path, body) {
+  if (path === "/admin/vms/presets") return presets;
+  if (path === "/admin/vms/plan") return plan(body ?? {});
+  if (path === "/admin/vms" && method === "POST") return vmRows[2];
+  if (path === "/admin/vms") return vmRows;
+  if (path === "/admin/settings/vm-agent-provisioning") return method === "PUT" ? Object.assign(agentProv, body) : agentProv;
+  if (path === "/admin/api-tokens") return method === "GET" ? tokens : undefined;
+  let m = path.match(/^\/admin\/api-tokens\/(\d+)\/vm-quota$/);
+  if (m) return quota(Number(m[1]));
+  m = path.match(/^\/admin\/servers\/(\d+)\/agent-provisioning$/);
+  if (m) return { server_id: Number(m[1]), agent_provisioning_enabled: !!body?.enabled };
+  m = path.match(/^\/admin\/vms\/(\d+)(?:\/\w+)?$/);
+  if (m) {
+    const v = vmRows.find((x) => x.id === Number(m[1]));
+    if (!v) return undefined;
+    if (method === "DELETE" && v.worker_id) return { __status: 409, body: { success: false, error: "conflict", error_message: "the vm's worker still runs stacks; move or delete them first", error_code: 1000, data: { stacks: ["web-preview", "queue"] } } };
+    return v;
+  }
+  return null;
+}
+
 const user = { id: 1, email: "admin@example.test", name: "Fixture Admin", role: "admin", auth_type: "local", active: true };
 
-function route(method, path) {
+function route(method, path, body) {
   if (path === "/auth/self") return user;
+  const vr = vmRoute(method, path, body);
+  if (vr !== null) return vr;
   if (path === "/admin/updates") return fleet();
   if (path.startsWith("/admin/versions")) return { api: { current: "", latest: "" }, web: { current: "", latest: "" }, runner: { latest: "", workers: [] } };
   if (path === "/admin/servers") return method === "GET" ? servers : null;
@@ -204,11 +259,18 @@ http.createServer((req, res) => {
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, X-Request-ID");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   if (req.method === "OPTIONS") return res.writeHead(204).end();
-  const url = new URL(req.url, "http://x");
-  let data;
-  if (url.pathname.match(/^\/admin\/servers\/\d+\/metrics$/)) data = series(Number(url.pathname.split("/")[3]), url.searchParams.get("range") ?? "6h");
-  else data = route(req.method, url.pathname);
-  res.setHeader("Content-Type", "application/json");
-  if (data === undefined) return res.writeHead(404).end(JSON.stringify({ success: false, error: "not_found", error_message: "resource not found", error_code: 1000 }));
-  res.writeHead(200).end(JSON.stringify({ success: true, message: "OK", data }));
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    const url = new URL(req.url, "http://x");
+    let body;
+    try { body = raw ? JSON.parse(raw) : undefined; } catch { body = undefined; }
+    let data;
+    if (url.pathname.match(/^\/admin\/servers\/\d+\/metrics$/)) data = series(Number(url.pathname.split("/")[3]), url.searchParams.get("range") ?? "6h");
+    else data = route(req.method, url.pathname, body);
+    res.setHeader("Content-Type", "application/json");
+    if (data === undefined) return res.writeHead(404).end(JSON.stringify({ success: false, error: "not_found", error_message: "resource not found", error_code: 1000 }));
+    if (data && data.__status) return res.writeHead(data.__status).end(JSON.stringify(data.body));
+    res.writeHead(200).end(JSON.stringify({ success: true, message: "OK", data }));
+  });
 }).listen(PORT, () => console.log(`mock lattice-api (servers fixture) on http://localhost:${PORT}`));
