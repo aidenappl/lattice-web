@@ -18,6 +18,8 @@ import {
   asHostMetrics, canManageServers, cpuSplit, ramSplit, updateCounts, rebootAge, licenceCountdown, osHeadline, formatMB,
 } from "@/lib/servers";
 import { CapacityBar, CapacityLegend, ToneText } from "@/components/servers/ServerUI";
+import { Checkbox } from "@/components/ui/checkbox";
+import { PatchPlanModal } from "@/components/serverops/PatchPlanModal";
 import { JoinTokenModal } from "@/components/servers/JoinTokenModal";
 
 type Extra = { detail?: ServerDetail; updates?: ServerUpdates };
@@ -32,6 +34,9 @@ export default function ServersPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState("");
+  // Servers picked for a rolling patch, in the order they were ticked.
+  const [picked, setPicked] = useState<number[]>([]);
+  const [patching, setPatching] = useState(false);
 
   const load = useCallback(async () => {
     const res = await reqGetServers();
@@ -92,7 +97,13 @@ export default function ServersPage() {
           <div className="page-title">Servers</div>
           <div className="page-subtitle">Hyper-V hosts running lattice-host, and the worker VMs on them</div>
         </div>
+        <Link href="/servers/operations" className="text-xs text-secondary hover:text-primary mr-3">Operations →</Link>
         <Link href="/updates" className="text-xs text-secondary hover:text-primary mr-3">Fleet updates →</Link>
+        {admin && picked.length > 0 && (
+          <Button variant="secondary" className="mr-2" onClick={() => setPatching(true)}>
+            {picked.length === 1 ? "Patch 1 server" : `Rolling patch (${picked.length})`}
+          </Button>
+        )}
         {admin && (
           <Button onClick={() => setAdding(true)}>
             <FontAwesomeIcon icon={faPlus} className="h-3 w-3 mr-1.5" />
@@ -101,6 +112,9 @@ export default function ServersPage() {
         )}
       </div>
 
+      {admin && patching && (
+        <PatchPlanModal open kind="patch" serverIDs={picked} onClose={() => setPatching(false)} />
+      )}
       <JoinTokenModal open={adding} onClose={() => { setAdding(false); void load(); }} />
 
       {servers.length > 0 && (
@@ -125,6 +139,7 @@ export default function ServersPage() {
             <table className="data-table">
               <thead>
                 <tr>
+                  {admin && <th className="select-col"><span className="sr-only">Select for patching</span></th>}
                   <th>Name</th>
                   <th className="hidden lg:table-cell">OS</th>
                   <th>Status</th>
@@ -140,7 +155,7 @@ export default function ServersPage() {
               <tbody>
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="text-center text-sm text-muted !py-12">
+                    <td colSpan={admin ? 11 : 10} className="text-center text-sm text-muted !py-12">
                       {servers.length === 0
                         ? admin
                           ? "No servers yet. Add one to enrol a Hyper-V host."
@@ -158,7 +173,16 @@ export default function ServersPage() {
                     const lic = licenceCountdown(st?.licence);
                     const inMaint = s.maintenance_until && Date.parse(s.maintenance_until) > Date.now();
                     return (
-                      <tr key={s.id} onClick={() => router.push(`/servers/${s.id}`)}>
+                      <tr key={s.id} onClick={() => router.push(`/servers/${s.id}`)} className={picked.includes(s.id) ? "is-selected" : undefined}>
+                        {admin && (
+                          <td className="select-col" onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              label={`Select ${s.name} for patching`}
+                              checked={picked.includes(s.id)}
+                              onChange={(on) => setPicked((prev) => (on ? [...prev, s.id] : prev.filter((x) => x !== s.id)))}
+                            />
+                          </td>
+                        )}
                         <td>
                           <Link href={`/servers/${s.id}`} className="font-medium text-primary hover:text-info" onClick={(e) => e.stopPropagation()}>
                             {s.name}

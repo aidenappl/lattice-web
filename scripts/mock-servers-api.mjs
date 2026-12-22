@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fixture mode for tophatting the Servers and VM pages (APL-924, APL-930) without a real
+// Fixture mode for tophatting the Servers, VM and patch pages (APL-924, APL-930, APL-931) without a real
 // lattice-api or Hyper-V host: a tiny HTTP server answering /auth/self (an
 // admin) and every /admin/servers* + /admin/updates route with seeded fake
 // data, in the shapes lattice-api's handlers return. Any other GET answers an
@@ -224,10 +224,64 @@ function vmRoute(method, path, body) {
   return null;
 }
 
+// ---- Server operations (APL-931) ----
+const opPlan = (id, kind, rolling) => {
+  const s = servers.find((x) => x.id === id);
+  const one = id === 1;
+  return {
+    kind, server_id: id, server_name: s.name,
+    updates: kind === "patch" && one ? [
+      { id: "u1", title: "2026-12 Cumulative Update for Microsoft server operating system version 21H2 for x64-based Systems (KB5048654)", classification: "Security Updates", severity: "Critical", size_bytes: 412e6, reboot_required: true },
+      { id: "u2", title: "2026-12 Cumulative Update for .NET Framework 3.5, 4.8 and 4.8.1 (KB5048702)", classification: "Security Updates", severity: "Important", size_bytes: 88e6, reboot_required: false },
+    ] : [],
+    reboot_required: one, licence: kind === "rearm" ? { name: "Windows(R), ServerDatacenterEval edition", status: "licensed", eval: true, expires_at: iso(-12 * D), rearms_remaining: 5 } : null,
+    managed_vms: one ? [{ vm_id: 12, name: "lattice-vm-12", status: "online", state: "Running", running: true, worker_id: 4 }, { vm_id: 13, name: "lattice-vm-13", status: "online", state: "Running", running: true, worker_id: 5 }] : [{ vm_id: 14, name: "lattice-vm-14", status: "online", state: "Running", running: true, worker_id: 6 }],
+    workers: one ? [
+      { worker_id: 4, name: "lattice-vm-12", connected: true, vm_id: 12, stacks: [{ stack_id: 21, name: "web-preview", worker_id: 4, movable: true, targets: [{ worker_id: 6, worker_name: "lattice-vm-14", server_id: 2, in_rolling_set: rolling }, { worker_id: 2, worker_name: "bare-metal-2", server_id: null }], only_targets_in_rolling_set: false }], databases: [] },
+      { worker_id: 5, name: "lattice-vm-13", connected: true, vm_id: 13, stacks: [{ stack_id: 22, name: "queue", worker_id: 5, movable: false, reasons: ["named volume queue-data"], targets: [] }], databases: ["orders-pg"] },
+    ] : [{ worker_id: 6, name: "lattice-vm-14", connected: true, vm_id: 14, stacks: [], databases: [] }],
+    unmanaged_vms: one ? [{ hv_id: vms[1][2].hv_id, name: "APLB Authority", state: "Running", running: true }, { hv_id: vms[1][3].hv_id, name: "build-scratch", state: "Off", running: false }] : [],
+    requires_unmanaged_ack: one,
+    blockers: one ? ["stack web-preview is still on lattice-vm-12", "stack queue is still on lattice-vm-13", "database orders-pg is still on lattice-vm-13"] : [],
+    ready: !one,
+    estimated_downtime: { vm_shutdown_s: 120, install_s: kind === "rearm" ? 30 : 1500, reboot_s: 300, vm_start_s: 180, total_s: kind === "rearm" ? 630 : 2100 },
+  };
+};
+const planEntries = (ids, kind) => ({ kind, plans: ids.map((id, i) => ({ plan_id: `plan-${kind}-${id}`, operation_id: 100 + i, server_id: id, expires_at: new Date(now + 15 * 60_000).toISOString(), plan: opPlan(id, kind, ids.length > 1) })), ...(ids.length > 1 ? { rolling_id: "roll-1" } : {}) });
+const stepLog = (list, at0) => list.map(([step, status, detail], i) => ({ step, status, ...(detail ? { detail } : {}), at: iso(at0 - i * 60_000) }));
+const ops = [
+  { id: 41, plan_id: "p41", kind: "patch", server_id: 2, rolling_id: null, rolling_index: null, status: "running", step: "updates_install",
+    steps: stepLog([["maintenance_on", "ok"], ["drain_check", "ok"], ["vm_shutdown", "ok", { stopped: 1 }], ["updates_install", "started", { updates: 4 }]], 6 * 60_000),
+    plan: opPlan(2, "patch", false), report: null, error: null, job_id: "srvop-41-updates_install-ab12", ack_unmanaged_vms: false, created_by_user_id: 1, expires_at: iso(-H), started_at: iso(7 * 60_000), finished_at: null, updated_at: iso(30_000), created_at: iso(8 * 60_000) },
+  { id: 38, plan_id: "p38", kind: "patch", server_id: 1, rolling_id: null, rolling_index: null, status: "failed_host_unreachable", step: "host_return",
+    steps: stepLog([["maintenance_on", "ok"], ["drain_check", "ok"], ["vm_shutdown", "ok", { stopped: 2 }], ["updates_install", "ok", { installed: 2 }], ["host_reboot", "ok"], ["host_return", "failed", { waited_s: 1800 }]], 3 * D),
+    plan: opPlan(1, "patch", false), report: { installed: ["KB5046616"], maintenance_left_on: true, status: "failed_host_unreachable" }, error: "the agent did not reconnect within 30m0s", job_id: null, ack_unmanaged_vms: true, created_by_user_id: 1, expires_at: iso(3 * D), started_at: iso(3 * D + 10 * 60_000), finished_at: iso(3 * D - 30 * 60_000), updated_at: iso(3 * D), created_at: iso(3 * D + 11 * 60_000) },
+  { id: 35, plan_id: "p35", kind: "rearm", server_id: 1, rolling_id: null, rolling_index: null, status: "succeeded", step: "maintenance_off",
+    steps: stepLog([["maintenance_on", "ok"], ["drain_check", "ok"], ["vm_shutdown", "skipped"], ["licence_rearm", "ok"], ["host_reboot", "ok"], ["host_return", "ok"], ["vm_start", "skipped"], ["verify", "ok", { expires_at: "2027-03-30" }], ["maintenance_off", "ok"]], 20 * D),
+    plan: opPlan(1, "rearm", false), report: { licence_after: { expires_at: "2027-03-30T00:00:00Z" }, status: "succeeded", maintenance_left_on: false }, error: null, job_id: null, ack_unmanaged_vms: true, created_by_user_id: 1, expires_at: iso(20 * D), started_at: iso(20 * D + 15 * 60_000), finished_at: iso(20 * D), updated_at: iso(20 * D), created_at: iso(20 * D + 16 * 60_000) },
+];
+const refusal409 = (ids) => ({ __status: 409, body: { success: false, error: "conflict", error_message: "the run is refused: move the stacks and databases off the affected workers, or acknowledge unmanaged vms", error_code: 1000,
+  data: { refusals: Object.fromEntries(ids.filter((id) => id === 1).map((id) => { const p = opPlan(id, "patch", ids.length > 1); return [p.server_name, { server_id: id, reason: "stacks or databases are still on affected workers", blockers: p.blockers, requires_unmanaged_ack: true, unmanaged_vms: p.unmanaged_vms, workers: p.workers }]; })) } } });
+
+function opsRoute(method, path, body) {
+  if (path === "/admin/servers/operations") return ops;
+  let m = path.match(/^\/admin\/servers\/operations\/(\d+)$/);
+  if (m) return ops.find((o) => o.id === Number(m[1]));
+  if (path === "/admin/servers/patch/plan") return planEntries(body?.server_ids ?? [], "patch");
+  if (path === "/admin/servers/patch") return body?.confirm_names?.length ? refusal409([1, 2]) : null;
+  m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)\/plan$/);
+  if (m) return planEntries([Number(m[1])], m[2]);
+  m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)$/);
+  if (m && method === "POST") return Number(m[1]) === 1 && m[2] === "patch" ? refusal409([1]) : { operation: ops[0] };
+  return null;
+}
+
 const user = { id: 1, email: "admin@example.test", name: "Fixture Admin", role: "admin", auth_type: "local", active: true };
 
 function route(method, path, body) {
   if (path === "/auth/self") return user;
+  const or = opsRoute(method, path, body);
+  if (or !== null) return or;
   const vr = vmRoute(method, path, body);
   if (vr !== null) return vr;
   if (path === "/admin/updates") return fleet();

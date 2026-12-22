@@ -1,6 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import type { ServerOperation, ServerOpKind } from "@/types";
+import { Button } from "@/components/ui/button";
+import { PatchPlanModal } from "@/components/serverops/PatchPlanModal";
+import { reqGetServerOperations } from "@/services/serverops.service";
+import { OP_STATUS_LABEL, opPriority, opStatusTone } from "@/lib/serverops";
 import type { Server, ServerUpdates } from "@/types";
 import { isSecurityUpdate, kbLink, latestCumulative, licenceCountdown, osHeadline, rebootAge, updateCounts } from "@/lib/servers";
 import { formatBytes, timeAgo } from "@/lib/utils";
@@ -18,8 +24,21 @@ function Title({ title, id }: { title: string | null; id: string }) {
   );
 }
 
-export function ServerUpdatesTab({ server, updates }: { server: Server; updates: ServerUpdates | null }) {
+/** canOperate: an admin (plans and runs are session-admin only in the API). */
+export function ServerUpdatesTab({ server, updates, canOperate = false }: { server: Server; updates: ServerUpdates | null; canOperate?: boolean }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [planKind, setPlanKind] = useState<ServerOpKind | null>(null);
+  const [ops, setOps] = useState<ServerOperation[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    void reqGetServerOperations({ server_id: server.id }).then((r) => {
+      if (live && r.success) setOps((r.data ?? []).filter((o) => o.status !== "planned").slice(0, 5));
+    });
+    return () => {
+      live = false;
+    };
+  }, [server.id]);
   const pending = useMemo(() => updates?.pending ?? [], [updates]);
   const history = useMemo(
     () => [...(updates?.history ?? [])].sort((a, b) => (b.installed_at ?? b.first_seen_at).localeCompare(a.installed_at ?? a.first_seen_at)),
@@ -37,6 +56,25 @@ export function ServerUpdatesTab({ server, updates }: { server: Server; updates:
 
   return (
     <div className="p-4 space-y-4">
+      {(canOperate || ops.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canOperate && (
+            <>
+              <Button size="sm" onClick={() => setPlanKind("patch")} disabled={!server.connected} title={server.connected ? undefined : "The server is not connected"}>Plan patch</Button>
+              {st?.licence?.eval && <Button size="sm" variant="secondary" onClick={() => setPlanKind("rearm")} disabled={!server.connected}>Plan rearm</Button>}
+            </>
+          )}
+          <span className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted">
+            {ops.map((o) => (
+              <Link key={o.id} href={`/servers/operations/${o.id}`} className="hover:text-primary">
+                {o.kind} #{o.id} <ToneText tone={opStatusTone(o.status)}>{OP_STATUS_LABEL[o.status] ?? o.status}</ToneText>{opPriority(o.status) === "P1" && " (P1)"}
+              </Link>
+            ))}
+            <Link href="/servers/operations" className="hover:text-primary">All operations →</Link>
+          </span>
+        </div>
+      )}
+      {canOperate && planKind && <PatchPlanModal open kind={planKind} serverIDs={[server.id]} onClose={() => setPlanKind(null)} />}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Panel title="Patch level">
           <dl className="px-4 py-3 text-sm">
