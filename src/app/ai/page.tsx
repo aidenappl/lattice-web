@@ -12,7 +12,9 @@ import {
   reqDeleteApiToken,
 } from "@/services/admin.service";
 import { useUser } from "@/store/hooks";
-import { canEdit, timeAgo } from "@/lib/utils";
+import { canEdit, isAdmin, timeAgo } from "@/lib/utils";
+import { BASE_SCOPES, VM_SCOPES } from "@/lib/vms";
+import { VMQuotaModal } from "@/components/vms/VMQuotaModal";
 import { useConfirm } from "@/components/ui/confirm-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +59,12 @@ export default function AIManagementPage() {
   const [creating, setCreating] = useState(false);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  // Empty = unrestricted (the API's default). servers:* and vms:* are offered
+  // to admins only: the API refuses them to anyone else (4031).
+  const [scopes, setScopes] = useState<string[]>([]);
+  const [quotaFor, setQuotaFor] = useState<ApiToken | null>(null);
+  const admin = isAdmin(user);
+  const offeredScopes: readonly string[] = admin ? [...BASE_SCOPES, ...VM_SCOPES] : BASE_SCOPES;
 
   useEffect(() => {
     document.title = "Lattice - AI Management";
@@ -83,6 +91,7 @@ export default function AIManagementPage() {
     const res = await reqCreateApiToken({
       name: tokenName.trim(),
       expires_in: expiresIn,
+      ...(scopes.length ? { scopes: scopes.join(",") } : {}),
     });
     if (res.success) {
       setCreatedToken(res.data.token);
@@ -101,6 +110,7 @@ export default function AIManagementPage() {
         ...prev,
       ]);
       setTokenName("");
+      setScopes([]);
       toast.success("API token created");
     } else {
       toast.error(
@@ -133,6 +143,7 @@ export default function AIManagementPage() {
     const created = await reqCreateApiToken({
       name: token.name,
       expires_in: token.expires_at ? expiresIn : "never",
+      ...(token.scopes ? { scopes: token.scopes } : {}),
     });
     if (!created.success) {
       toast.error(created.error_message || "Failed to create the replacement token");
@@ -285,6 +296,21 @@ export default function AIManagementPage() {
                   </Button>
                 </div>
 
+                <fieldset className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-secondary">
+                  <legend className="sr-only">Scopes</legend>
+                  <span className="text-muted">Scopes{scopes.length === 0 ? " (none ticked: unrestricted)" : ""}:</span>
+                  {offeredScopes.map((sc) => (
+                    <label key={sc} className="inline-flex items-center gap-1.5 mono">
+                      <input
+                        type="checkbox"
+                        checked={scopes.includes(sc)}
+                        onChange={(e) => setScopes((prev) => (e.target.checked ? [...prev, sc] : prev.filter((x) => x !== sc)))}
+                      />
+                      {sc}
+                    </label>
+                  ))}
+                </fieldset>
+
                 {/* Created token display */}
                 {createdToken && (
                   <div className="mt-3 rounded-lg border border-[#22c55e]/30 bg-healthy/5 p-3">
@@ -368,6 +394,7 @@ export default function AIManagementPage() {
                         )}
                         <td className="px-4 py-3 text-sm font-medium text-primary">
                           {token.name}
+                          {token.scopes && <div className="text-[11px] font-normal text-muted mono">{token.scopes}</div>}
                         </td>
                         <td className="px-4 py-3 text-sm text-secondary hidden sm:table-cell">
                           {timeAgo(token.inserted_at)}
@@ -382,6 +409,11 @@ export default function AIManagementPage() {
                         </td>
                         {canEdit(user) && (
                           <td className="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                            {admin && (
+                              <Button variant="secondary" size="sm" onClick={() => setQuotaFor(token)} aria-label={`VM quota for ${token.name}`}>
+                                VM quota
+                              </Button>
+                            )}
                             <Button
                               variant="secondary"
                               size="sm"
@@ -470,6 +502,7 @@ export default function AIManagementPage() {
           )}
         </div>
       </div>
+      {admin && <VMQuotaModal token={quotaFor} onClose={() => setQuotaFor(null)} />}
     </div>
   );
 }
