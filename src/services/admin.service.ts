@@ -244,7 +244,8 @@ export const reqGetApiTokens = () =>
         url: "/admin/api-tokens",
     });
 
-export const reqCreateApiToken = (data: { name: string; expires_in: string }) =>
+/** scopes: comma-separated; omit for an unrestricted token. */
+export const reqCreateApiToken = (data: { name: string; expires_in: string; scopes?: string }) =>
     fetchApi<ApiToken & { token: string }>({
         method: "POST",
         url: "/admin/api-tokens",

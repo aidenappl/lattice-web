@@ -22,6 +22,8 @@ export type Server = {
     vm_storage_path: string | null;
     vm_vswitch: string | null;
     maintenance_until: string | null;
+    /** Per-server agent VM provisioning switch (APL-929; absent before lattice-api PR #62). */
+    agent_provisioning_enabled?: boolean;
     updated_at: string;
     created_at: string;
     /** Whether the agent's socket is connected right now. */

@@ -510,6 +510,7 @@ const executeRequest = async <T>(
         error: response.data?.error ?? "unknown_error",
         error_message: response.data?.error_message ?? "An unexpected error occurred",
         error_code: response.data?.error_code ?? 0,
+        ...(response.data?.data !== undefined ? { data: response.data.data } : {}),
         request_id: typeof echoedId === "string" && echoedId !== "" ? echoedId : response.config?.meta?.requestId,
     };
 };

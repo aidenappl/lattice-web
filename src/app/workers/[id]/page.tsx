@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/alert";
 import { canEdit, dropStaleSamples } from "@/lib/utils";
 import { useUser } from "@/store/hooks";
+import { WorkerVMLine } from "@/components/vms/WorkerVMLine";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { useConfirm } from "@/components/ui/confirm-modal";
 
@@ -454,6 +455,7 @@ export default function WorkerDetailPage() {
                 </span>
               )}
           </div>
+          <WorkerVMLine workerID={worker.id} />
           {/* Compact system info */}
           <div className="flex items-center gap-2 sm:gap-4 mt-2 text-xs text-muted flex-wrap">
             {worker.hostname && (

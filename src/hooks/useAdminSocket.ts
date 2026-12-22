@@ -7,6 +7,8 @@ export type AdminSocketEvent = {
     type: string;
     worker_id?: number;
     server_id?: number;
+    /** vm_updated (APL-930): refetch GET /admin/vms/{vm_id}. */
+    vm_id?: number;
     payload?: Record<string, unknown>;
 };
 
