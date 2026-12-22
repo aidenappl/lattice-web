@@ -253,3 +253,28 @@ describe("fetchApi Monitor reporting", () => {
         });
     });
 });
+
+describe("fetchApi CSRF header", () => {
+    // lattice-api's CSRF middleware checks every method but GET/HEAD/OPTIONS,
+    // PATCH included (PATCH /admin/servers/{id}); it used to be sent without one.
+    it.each(["POST", "PUT", "PATCH", "DELETE"])("sends X-CSRF-Token on %s", async (method) => {
+        document.cookie = "lattice-csrf=tok123";
+        let sent: string | undefined;
+        const adapter: AxiosAdapter = async (config) => {
+            sent = String(config.headers.get("X-CSRF-Token") ?? "");
+            return { data: { success: true, data: null }, status: 200, statusText: "", headers: new AxiosHeaders(), config };
+        };
+        await fetchApi({ method, url: "/admin/servers/1", adapter });
+        expect(sent).toBe("tok123");
+    });
+
+    it("sends none on GET", async () => {
+        let sent: unknown;
+        const adapter: AxiosAdapter = async (config) => {
+            sent = config.headers.get("X-CSRF-Token");
+            return { data: { success: true, data: [] }, status: 200, statusText: "", headers: new AxiosHeaders(), config };
+        };
+        await fetchApi({ method: "GET", url: "/admin/servers", adapter });
+        expect(sent ?? undefined).toBeUndefined();
+    });
+});

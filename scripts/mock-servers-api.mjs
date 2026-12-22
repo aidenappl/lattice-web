@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+// Fixture mode for tophatting the Servers pages (APL-924) without a real
+// lattice-api or Hyper-V host: a tiny HTTP server answering /auth/self (an
+// admin) and every /admin/servers* + /admin/updates route with seeded fake
+// data, in the shapes lattice-api's handlers return. Any other GET answers an
+// empty list so the dashboard chrome renders.
+//
+//   node scripts/mock-servers-api.mjs            # listens on :8787 (PORT to change)
+//   NEXT_PUBLIC_LATTICE_API=http://localhost:8787 PORT=3031 npx next dev
+//
+// Nothing here is real: names, ids and numbers are made up.
+import http from "node:http";
+
+const PORT = Number(process.env.PORT ?? 8787);
+const now = Date.now();
+const iso = (msAgo) => new Date(now - msAgo).toISOString();
+const H = 3_600_000, D = 24 * H;
+
+const servers = [
+  { id: 1, name: "sterling", hostname: "sterling.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2849, edition: "Windows Server 2022 Datacenter Evaluation", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.4.0", capabilities: {}, writable_modules: ["hyperv"], status: "online", last_seen_at: iso(8_000), cpu_overcommit_ratio: 2, ram_reserve_mb: 8192, vm_storage_path: "D:\\Hyper-V", vm_vswitch: "External", maintenance_until: null, updated_at: iso(D), created_at: iso(30 * D), connected: true },
+  { id: 2, name: "waterfall", hostname: "waterfall.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2700, edition: "Windows Server 2022 Standard", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.3.2", capabilities: {}, writable_modules: [], status: "offline", last_seen_at: iso(3 * H), cpu_overcommit_ratio: 1.5, ram_reserve_mb: 4096, vm_storage_path: null, vm_vswitch: null, maintenance_until: iso(-6 * H), updated_at: iso(D), created_at: iso(30 * D), connected: false },
+];
+
+const vms = {
+  1: [
+    { hv_id: "6f1c0a2e-1111-4b2a-9c1d-000000000001", name: "lattice-vm-12", state: "Running", vcpus: 8, startup_mb: 16384, assigned_mb: 16384, lattice_vm_id: 12, managed: true, observed_at: iso(60_000) },
+    { hv_id: "6f1c0a2e-1111-4b2a-9c1d-000000000002", name: "lattice-vm-13", state: "Running", vcpus: 8, startup_mb: 16384, assigned_mb: 16384, lattice_vm_id: 13, managed: true, observed_at: iso(60_000) },
+    { hv_id: "6f1c0a2e-1111-4b2a-9c1d-000000000003", name: "APLB Authority", state: "Running", vcpus: 4, startup_mb: 8192, assigned_mb: 8192, lattice_vm_id: null, managed: false, observed_at: iso(60_000) },
+    { hv_id: "6f1c0a2e-1111-4b2a-9c1d-000000000004", name: "build-scratch", state: "Off", vcpus: 2, startup_mb: 4096, assigned_mb: 0, lattice_vm_id: null, managed: false, observed_at: iso(60_000) },
+  ],
+  2: [
+    { hv_id: "7a2d0b3f-2222-4c3b-8d2e-000000000001", name: "lattice-vm-14", state: "Running", vcpus: 4, startup_mb: 8192, assigned_mb: 8192, lattice_vm_id: 14, managed: true, observed_at: iso(3 * H) },
+  ],
+};
+
+const capacity = (id) => {
+  const list = vms[id];
+  const m = list.filter((v) => v.managed), u = list.filter((v) => !v.managed);
+  const lp = id === 1 ? 32 : 16, ram = id === 1 ? 131072 : 65536, s = servers.find((x) => x.id === id);
+  const mem = (v) => Math.max(v.startup_mb, v.assigned_mb);
+  const sum = (a, f) => a.reduce((x, v) => x + f(v), 0);
+  const budget = Math.floor(lp * s.cpu_overcommit_ratio);
+  return {
+    logical_processors: lp, cpu_overcommit_ratio: s.cpu_overcommit_ratio, vcpu_budget: budget,
+    vcpu_allocated: sum(list, (v) => v.vcpus), vcpu_allocated_managed: sum(m, (v) => v.vcpus), vcpu_allocated_unmanaged: sum(u, (v) => v.vcpus),
+    vcpu_free: budget - sum(list, (v) => v.vcpus), memory_total_mb: ram, ram_reserve_mb: s.ram_reserve_mb,
+    memory_allocated_mb: sum(list, mem), memory_allocated_managed_mb: sum(m, mem), memory_allocated_unmanaged_mb: sum(u, mem),
+    memory_allocatable_mb: ram - s.ram_reserve_mb, vm_count: list.length, managed_vm_count: m.length,
+  };
+};
+
+const live = (id) => id !== 1 ? null : {
+  received_at: iso(5_000),
+  metrics: {
+    ts: iso(6_000),
+    cpu: { lp_count: 32, total_run_pct: 41.5, hypervisor_run_pct: 3.2, parent_pct: 2.1, wait_per_dispatch_ns: 9200, per_lp_pct: null },
+    memory: { total_mb: 131072, available_mb: 52000, committed_mb: 78000, host_reserve_mb: 8192 },
+    disks: [{ name: "0 C:", read_iops: 120, write_iops: 340, read_bps: 8_400_000, write_bps: 21_000_000, read_latency_ms: 1.8, write_latency_ms: 4.6, queue_len: 0.4 }],
+    volumes: [{ path: "C:\\", total_bytes: 479e9, free_bytes: 210e9 }, { path: "D:\\", total_bytes: 3.84e12, free_bytes: 0.61e12 }],
+    nics: [{ name: "Ethernet 1", rx_bps: 2_400_000, tx_bps: 1_100_000, errors: 0, drops: 0, link_up: true, speed_mbps: 10000 }, { name: "Ethernet 2", rx_bps: 0, tx_bps: 0, errors: 3, drops: 12, link_up: false, speed_mbps: 0 }],
+    vswitches: [{ name: "External", rx_bps: 2_300_000, tx_bps: 1_000_000 }],
+    vms: [
+      { hv_id: vms[1][0].hv_id, name: "lattice-vm-12", state: "Running", vcpus: 8, cpu_guest_pct: 22, mem_assigned_mb: 16384, mem_demand_mb: 11000, mem_pressure: 67, disks: [{ path: "D:\\x", read_iops: 50, write_iops: 200, read_bps: 2_000_000, write_bps: 9_000_000, size_bytes: 0, max_bytes: 0 }], nics: [] },
+      { hv_id: vms[1][1].hv_id, name: "lattice-vm-13", state: "Running", vcpus: 8, cpu_guest_pct: 9, mem_assigned_mb: 16384, mem_demand_mb: 7000, mem_pressure: 43, disks: [], nics: [] },
+      { hv_id: vms[1][2].hv_id, name: "APLB Authority", state: "Running", vcpus: 4, cpu_guest_pct: 71, mem_assigned_mb: 8192, mem_demand_mb: 8000, mem_pressure: 97, disks: [{ path: "D:\\y", read_iops: 300, write_iops: 90, read_bps: 14_000_000, write_bps: 3_000_000, size_bytes: 0, max_bytes: 0 }], nics: [] },
+    ],
+    agent: { cpu_pct: 0.4, rss_mb: 38 },
+  },
+};
+
+const inventory = (id) => ({
+  server_id: id, collected_at: iso(5 * H),
+  data: {
+    system: { manufacturer: "Dell Inc.", model: "PowerEdge R740xd", serial: "FAKE123", bios_version: "2.19.1", bios_date: "2025-03-11", secure_boot: true, tpm: true },
+    cpu: { model: "Intel Xeon Gold 6230R", sockets: 2, cores: 52, threads: 104, base_mhz: 2100, max_mhz: 4000, virtualization: true },
+    memory: { total_mb: 131072, slots_total: 12, ecc: true, dimms: Array.from({ length: 8 }, (_, i) => ({ slot: `DIMM A${i + 1}`, size_mb: 16384, speed_mhz: 2933, part_number: "M393A2K43DB3", manufacturer: "Samsung" })) },
+    disks: [
+      { id: "0", model: "Dell BOSS-S1", serial: "BOSS001", firmware: "2.5.13", size_bytes: 479e9, media_type: "SSD", bus_type: "SATA" },
+      { id: "1", model: "PERC H740P", serial: "PERC001", firmware: "51.16", size_bytes: 3.84e12, media_type: "SSD", bus_type: "RAID" },
+    ],
+    volumes: [
+      { path: "C:\\", label: "OS", fs: "NTFS", size_bytes: 479e9, free_bytes: 210e9, bitlocker: "off" },
+      { path: "D:\\", label: "VMs", fs: "ReFS", size_bytes: 3.84e12, free_bytes: 0.61e12, bitlocker: "off" },
+    ],
+    nics: [
+      { name: "Ethernet 1", mac: "00-15-5D-0A-0B-01", speed_mbps: 10000, driver_version: "1.11.41.0", vswitch: "External" },
+      { name: "Ethernet 2", mac: "00-15-5D-0A-0B-02", speed_mbps: 0, driver_version: "1.11.41.0", vswitch: "" },
+    ],
+    vswitches: [{ name: "External", type: "External", nic: "Ethernet 1", vlan: null }, { name: "Internal", type: "Internal", nic: "", vlan: 20 }],
+    os: { edition: "Windows Server 2022 Datacenter Evaluation", version: "21H2", build: "20348", ubr: 2849, install_date: "2026-01-04", domain: "WORKGROUP", timezone: "Eastern Standard Time", time_source: "time.windows.com" },
+    hyperv: { version: "10.0.20348", numa_nodes: 2, vm_path: "D:\\Hyper-V", vhd_path: "D:\\Hyper-V\\Virtual Hard Disks", live_migration: false },
+  },
+});
+
+const health = () => [
+  { key: "disk.health", status: "ok", summary: "2 disks healthy", evidence: { disks: 2 }, observed_at: iso(10 * 60_000) },
+  { key: "disk.reliability", status: "warn", summary: "PERC virtual disk wear 82%", evidence: { disk: "PERC H740P", wear_pct: 82, temperature_c: 41 }, observed_at: iso(10 * 60_000) },
+  { key: "hyperv.services", status: "ok", summary: "vmms, vmcompute running", evidence: { vmms: "Running", vmcompute: "Running" }, observed_at: iso(10 * 60_000) },
+  { key: "vss.writers", status: "crit", summary: "Microsoft Hyper-V VSS Writer failed", evidence: { writer: "Microsoft Hyper-V VSS Writer", state: "Failed", last_error: "Retryable error" }, observed_at: iso(10 * 60_000) },
+  { key: "time.drift", status: "ok", summary: "offset 12 ms", evidence: { offset_ms: 12, source: "time.windows.com" }, observed_at: iso(10 * 60_000) },
+  { key: "os.unexpected_shutdown", status: "ok", summary: "none in 30 days", evidence: null, observed_at: iso(10 * 60_000) },
+  { key: "certs.expiring", status: "unknown", summary: "could not read the certificate store", evidence: { error: "access denied" }, observed_at: iso(10 * 60_000) },
+];
+
+let uid = 1;
+const upd = (o) => ({ id: uid++, server_id: 1, worker_id: null, source: "wua", update_id: `u-${uid}`, title: null, classification: null, severity: null, size_bytes: null, released_at: null, reboot_required: false, state: "pending", hresult: null, installed_at: null, first_seen_at: iso(3 * D), ...o });
+const updates = (id) => ({
+  pending: id !== 1 ? [] : [
+    upd({ title: "2026-12 Cumulative Update for Microsoft server operating system version 21H2 for x64-based Systems (KB5048654)", classification: "Security Updates", severity: "Critical", size_bytes: 412e6, released_at: iso(12 * D), reboot_required: true }),
+    upd({ title: "2026-12 Cumulative Update for .NET Framework 3.5, 4.8 and 4.8.1 (KB5048702)", classification: "Security Updates", severity: "Important", size_bytes: 88e6, released_at: iso(12 * D) }),
+    upd({ title: "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.421.1)", classification: "Definition Updates", size_bytes: 1e6, released_at: iso(D) }),
+  ],
+  history: id !== 1 ? [] : [
+    upd({ title: "2026-11 Cumulative Update for Microsoft server operating system version 21H2 (KB5046616)", state: "installed", installed_at: iso(20 * D), hresult: "0x00000000" }),
+    upd({ title: "2026-11 Servicing Stack Update (KB5046700)", state: "failed", installed_at: iso(20 * D + H), hresult: "0x800F0922" }),
+    upd({ title: "2026-10 Cumulative Update for Microsoft server operating system version 21H2 (KB5044281)", state: "installed", installed_at: iso(52 * D), hresult: "0x00000000" }),
+  ],
+  status: {
+    server_id: id, worker_id: null, checked_at: iso(2 * H), check_ok: id === 1, check_error: id === 1 ? null : "0x8024402C: could not reach Windows Update",
+    reboot_pending: id === 1, reboot_pending_since: id === 1 ? iso(4 * D) : null, reboot_reasons: id === 1 ? ["Windows Update", "Pending file rename"] : [],
+    licence: id === 1 ? { name: "Windows(R), ServerDatacenterEval edition", status: "licensed", eval: true, expires_at: iso(-115 * D), rearms_remaining: 5 } : { name: "Windows(R), ServerStandard edition", status: "licensed", eval: false, expires_at: null, rearms_remaining: null },
+    defender: { enabled: true, definitions_version: "1.421.1", definitions_age_hours: 20 }, last_upgrade_at: null, updated_at: iso(2 * H),
+  },
+});
+
+const series = (id, range) => {
+  const span = { "1h": H, "6h": 6 * H, "24h": D, "7d": 7 * D, "30d": 30 * D, "180d": 180 * D, "2y": 730 * D }[range] ?? 6 * H;
+  const n = 96, step = span / n, host = [], volumes = [];
+  for (let i = 0; i < n; i++) {
+    const t = now - span + i * step, w = Math.sin(i / 8);
+    host.push({ bucket: new Date(t).toISOString(), samples: 4, cpu_run_pct: 35 + 15 * w + (i % 13 === 0 ? 30 : 0), cpu_hypervisor_pct: 3 + w, cpu_parent_pct: 2, cpu_wait_ns: 9000,
+      mem_total_mb: 131072, mem_available_mb: 52000 - 4000 * w, mem_committed_mb: 78000 + i * 20, disk_read_iops: 100, disk_write_iops: 300, disk_read_bps: 8e6 + 3e6 * w,
+      disk_write_bps: 2e7 + 6e6 * Math.cos(i / 5), disk_latency_ms: 2 + Math.abs(w) * 2, disk_latency_max_ms: 6 + Math.abs(w) * 8, net_rx_bps: 2.4e6 + 1e6 * w, net_tx_bps: 1.1e6 + 5e5 * w,
+      agent_cpu_pct: 0.4, agent_rss_mb: 38 });
+    volumes.push({ path: "C:\\", bucket: new Date(t).toISOString(), total_bytes: 479e9, free_bytes: 215e9 - i * 5e7 });
+    volumes.push({ path: "D:\\", bucket: new Date(t).toISOString(), total_bytes: 3.84e12, free_bytes: 0.7e12 - i * 9e8 });
+  }
+  return { resolution: span <= 6 * H ? "1m" : span <= 7 * D ? "5m" : "1h", since: new Date(now - span).toISOString(), host: id === 1 ? host : [], volumes: id === 1 ? volumes : [] };
+};
+
+const alerts = (id) => ({
+  alerts: id !== 1 ? [{ event: "server.offline", priority: "critical", message: "waterfall has not reported for 3 h", snoozed: false }] : [
+    { event: "server.reboot.overdue", priority: "high", message: "Reboot pending for 4 days", snoozed: false },
+    { event: "server.update.critical_overdue", priority: "high", message: "KB5048654 (critical) pending for 12 days", snoozed: false },
+    { event: "server.disk.wear", priority: "medium", message: "PERC H740P wear 82%", snoozed: true },
+  ],
+  snoozes: id !== 1 ? [] : [{ id: 7, server_id: 1, worker_id: null, event: "server.disk.wear", until: iso(-2 * D), reason: "replacement ordered", created_by: 1, created_at: iso(D) }],
+  maintenance_until: servers.find((s) => s.id === id).maintenance_until,
+  in_maintenance: id === 2,
+});
+
+const forecast = (id) => ({
+  volumes: id !== 1 ? [] : [
+    { path: "C:\\", total_bytes: 479e9, free_bytes: 210e9, free_pct: 43.8, bytes_per_day: 1.2e9, days_to_full: 175, history_hours: 168 },
+    { path: "D:\\", total_bytes: 3.84e12, free_bytes: 0.61e12, free_pct: 15.9, bytes_per_day: 22e9, days_to_full: 27.7, history_hours: 168 },
+  ],
+  ram: id !== 1 ? null : { allocatable_mb: 122880, available_min_mb: 41000, available_avg_mb: 51000, committed_trend_mb_per_day: 300, history_hours: 168 },
+  workers: null, window_days: 14,
+});
+
+const report = (id) => ({
+  server_id: id, collected_at: iso(60_000),
+  data: { logical_processors: 32, memory_total_mb: 131072, vms: [], storage: live(1).metrics.volumes, vswitches: inventory(id).data.vswitches,
+    images: id !== 1 ? [] : [{ name: "ubuntu-2404", os: "Ubuntu 24.04 LTS", version: "2026.12.01", path: "C:\\ProgramData\\Lattice\\images\\ubuntu-2404\\ubuntu-2404-2026.12.01.vhdx", sha256: "9f2c" + "0".repeat(60), size_bytes: 3.1e9, built_at: iso(21 * D) }] },
+});
+
+const fleet = () => [
+  { kind: "server", id: 1, name: "sterling", checked_at: iso(2 * H), check_ok: true, check_error: null, reboot_pending: true, reboot_pending_since: iso(4 * D), last_upgrade_at: null, pending: 3, security_pending: 2, critical_pending: 1, reboot_required: 1 },
+  { kind: "server", id: 2, name: "waterfall", checked_at: iso(9 * D), check_ok: false, check_error: "0x8024402C: could not reach Windows Update", reboot_pending: false, reboot_pending_since: null, last_upgrade_at: null, pending: 0, security_pending: 0, critical_pending: 0, reboot_required: 0 },
+  { kind: "worker", id: 4, name: "lattice-vm-12", checked_at: iso(H), check_ok: true, check_error: null, reboot_pending: false, reboot_pending_since: null, last_upgrade_at: iso(6 * D), pending: 14, security_pending: 5, critical_pending: 0, reboot_required: 0 },
+  { kind: "worker", id: 5, name: "lattice-vm-13", checked_at: iso(H), check_ok: true, check_error: null, reboot_pending: true, reboot_pending_since: iso(30 * H), last_upgrade_at: iso(2 * D), pending: 0, security_pending: 0, critical_pending: 0, reboot_required: 0 },
+];
+
+const user = { id: 1, email: "admin@example.test", name: "Fixture Admin", role: "admin", auth_type: "local", active: true };
+
+function route(method, path) {
+  if (path === "/auth/self") return user;
+  if (path === "/admin/updates") return fleet();
+  if (path.startsWith("/admin/versions")) return { api: { current: "", latest: "" }, web: { current: "", latest: "" }, runner: { latest: "", workers: [] } };
+  if (path === "/admin/servers") return method === "GET" ? servers : null;
+  if (path === "/admin/servers/join-tokens") return { token: "hjt_FIXTUREONLY", expires_at: new Date(now + 30 * 60_000).toISOString() };
+  const m = path.match(/^\/admin\/servers\/(\d+)(?:\/(.*))?$/);
+  if (m) {
+    const id = Number(m[1]), sub = m[2] ?? "", s = servers.find((x) => x.id === id);
+    if (!s) return undefined;
+    if (method !== "GET") return { ok: true };
+    if (sub === "") return { server: s, live: live(id), capacity: capacity(id), connected: s.connected };
+    if (sub === "inventory") return inventory(id);
+    if (sub === "health") return id === 1 ? health() : [];
+    if (sub === "updates") return updates(id);
+    if (sub === "vms") return vms[id];
+    if (sub === "capacity") return { report: report(id), summary: capacity(id) };
+    if (sub === "forecast") return forecast(id);
+    if (sub === "alerts") return alerts(id);
+    if (sub.endsWith("/metrics")) return { resolution: "5m", since: iso(D), vms: [] };
+  }
+  return method === "GET" ? [] : { ok: true };
+}
+
+http.createServer((req, res) => {
+  const origin = req.headers.origin ?? "*";
+  res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, X-Request-ID");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+  if (req.method === "OPTIONS") return res.writeHead(204).end();
+  const url = new URL(req.url, "http://x");
+  let data;
+  if (url.pathname.match(/^\/admin\/servers\/\d+\/metrics$/)) data = series(Number(url.pathname.split("/")[3]), url.searchParams.get("range") ?? "6h");
+  else data = route(req.method, url.pathname);
+  res.setHeader("Content-Type", "application/json");
+  if (data === undefined) return res.writeHead(404).end(JSON.stringify({ success: false, error: "not_found", error_message: "resource not found", error_code: 1000 }));
+  res.writeHead(200).end(JSON.stringify({ success: true, message: "OK", data }));
+}).listen(PORT, () => console.log(`mock lattice-api (servers fixture) on http://localhost:${PORT}`));
