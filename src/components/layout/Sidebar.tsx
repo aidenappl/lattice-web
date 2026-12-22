@@ -27,6 +27,7 @@ import {
   faRobot,
   faBolt,
   faWarehouse,
+  faDesktop,
   faDownload,
 } from "@fortawesome/free-solid-svg-icons";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
@@ -61,6 +62,7 @@ const SIDEBAR_GROUPS: NavGroup[] = [
     items: [
       { path: "/servers", label: "Servers", icon: faWarehouse },
       { path: "/workers", label: "Workers", icon: faServer },
+      { path: "/vms", label: "VMs", icon: faDesktop },
       { path: "/stacks", label: "Stacks", icon: faLayerGroup },
       { path: "/containers", label: "Containers", icon: faCubes },
       { path: "/databases", label: "Databases", icon: faDatabase },

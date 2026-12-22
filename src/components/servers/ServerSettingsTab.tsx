@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/components/ui/confirm-modal";
 import { reqDeleteServer, reqUpdateServer } from "@/services/servers.service";
+import { reqSetServerAgentProvisioning } from "@/services/vms.service";
+import { vmErrorMessage } from "@/lib/vms";
 import { Panel } from "./ServerUI";
 
 /** Admin only, and only from a browser session: the API refuses API tokens for PATCH and DELETE. */
@@ -20,6 +22,18 @@ export function ServerSettingsTab({ server, vswitches, onSaved }: { server: Serv
   const [path, setPath] = useState(server.vm_storage_path ?? "");
   const [vswitch, setVswitch] = useState(server.vm_vswitch ?? "");
   const [saving, setSaving] = useState(false);
+  const [agentOn, setAgentOn] = useState(server.agent_provisioning_enabled ?? false);
+  const [agentBusy, setAgentBusy] = useState(false);
+
+  const toggleAgent = async () => {
+    setAgentBusy(true);
+    const res = await reqSetServerAgentProvisioning(server.id, !agentOn);
+    setAgentBusy(false);
+    if (res.success) {
+      setAgentOn(res.data.agent_provisioning_enabled);
+      toast.success(res.data.agent_provisioning_enabled ? "Agents may create VMs here" : "Agents may no longer create VMs here");
+    } else toast.error(vmErrorMessage(res));
+  };
 
   // Only fields that changed are sent: the API treats a present field as a change.
   const changes: UpdateServerRequest = {};
@@ -78,6 +92,18 @@ export function ServerSettingsTab({ server, vswitches, onSaved }: { server: Serv
           <Button type="submit" loading={saving} disabled={invalid || Object.keys(changes).length === 0}>Save changes</Button>
         </form>
       </Panel>
+      {server.agent_provisioning_enabled !== undefined && (
+        <Panel title="Agent provisioning">
+          <div className="p-4 flex items-center justify-between gap-4">
+            <p className="text-xs text-secondary">
+              Whether API tokens (agents) may create VMs on this server. The global switch on the VMs page applies too; people are not affected.
+            </p>
+            <Button variant={agentOn ? "secondary" : "primary"} loading={agentBusy} onClick={toggleAgent} aria-pressed={agentOn}>
+              {agentOn ? "On · turn off" : "Off · turn on"}
+            </Button>
+          </div>
+        </Panel>
+      )}
       <Panel title="Danger zone">
         <div className="p-4 flex items-center justify-between gap-4">
           <p className="text-xs text-secondary">Remove the server from Lattice and revoke its agent&apos;s token.</p>

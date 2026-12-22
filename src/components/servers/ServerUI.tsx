@@ -33,7 +33,7 @@ export function Dot({ tone, label }: { tone: Tone; label?: string }) {
 }
 
 /** One stacked bar: Lattice-managed, unmanaged, reserve, free. */
-export function CapacityBar({ split, label, title }: { split: CapacitySplit | null; label?: ReactNode; title?: string }) {
+export function CapacityBar({ split, label, title, ghost = 0 }: { split: CapacitySplit | null; label?: ReactNode; title?: string; ghost?: number }) {
   if (!split) return <span className="text-muted">—</span>;
   return (
     <div className="min-w-[120px]" title={title}>
@@ -41,6 +41,9 @@ export function CapacityBar({ split, label, title }: { split: CapacitySplit | nu
         <div className="bg-brand" style={{ width: `${split.managed}%` }} />
         <div className="bg-info" style={{ width: `${split.unmanaged}%` }} />
         <div className="bg-border-strong" style={{ width: `${split.reserve}%` }} />
+        {ghost > 0 && (
+          <div className="border border-dashed border-brand bg-brand/25 rounded-r-full" style={{ width: `${ghost}%` }} title="This new worker" />
+        )}
       </div>
       {label && (
         <div className={cn("mt-1 text-[11px] mono tabular-nums", split.overcommitted ? "text-pending" : "text-muted")}>

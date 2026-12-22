@@ -1,14 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { NewWorkerModal } from "@/components/vms/NewWorkerModal";
 import type { HostMetricsVM, ServerVM } from "@/types";
 import { formatMB } from "@/lib/servers";
 import { timeAgo } from "@/lib/utils";
 import { Empty } from "./ServerUI";
 
-/** Every VM Hyper-V reports, Lattice-managed (Notes carry lattice-vm:<id>) and not. Creating workers comes with APL-930's UI. */
-export function ServerVMsTab({ vms, live }: { vms: ServerVM[]; live: HostMetricsVM[] | null }) {
+/** Every VM Hyper-V reports, Lattice-managed (Notes carry lattice-vm:<id>) and not. Admins create worker VMs here (APL-930). */
+export function ServerVMsTab({ vms, live, serverID, canCreate }: { vms: ServerVM[]; live: HostMetricsVM[] | null; serverID: number; canCreate: boolean }) {
   const [filter, setFilter] = useState<"all" | "managed" | "unmanaged">("all");
+  const [creating, setCreating] = useState(false);
   const liveBy = useMemo(() => new Map((live ?? []).map((v) => [v.hv_id, v])), [live]);
   const shown = vms.filter((v) => filter === "all" || (filter === "managed") === v.managed);
   const managed = vms.filter((v) => v.managed).length;
@@ -24,7 +28,7 @@ export function ServerVMsTab({ vms, live }: { vms: ServerVM[]; live: HostMetrics
             </button>
           ))}
         </div>
-        <span className="ml-auto text-muted">New worker VMs can be created here once VM provisioning ships.</span>
+        {canCreate && <Button size="sm" className="ml-auto" onClick={() => setCreating(true)}>New worker</Button>}
       </div>
       <div className="panel">
         {shown.length === 0 ? <Empty>No VMs.</Empty> : (
@@ -36,7 +40,7 @@ export function ServerVMsTab({ vms, live }: { vms: ServerVM[]; live: HostMetrics
                 return (
                   <tr key={v.hv_id} className="!cursor-default">
                     <td className="text-primary">{v.name}</td>
-                    <td className="text-xs">{v.managed ? <span className="text-brand">Lattice{v.lattice_vm_id ? ` #${v.lattice_vm_id}` : ""}</span> : <span className="text-info">unmanaged · no agent</span>}</td>
+                    <td className="text-xs">{v.managed ? v.lattice_vm_id ? <Link href={`/vms/${v.lattice_vm_id}`} className="text-brand hover:underline">Lattice #{v.lattice_vm_id}</Link> : <span className="text-brand">Lattice</span> : <span className="text-info">unmanaged · no agent</span>}</td>
                     <td className="text-xs text-secondary">{v.state ?? "—"}</td>
                     <td className="mono text-xs">{v.vcpus}</td>
                     <td className="mono text-xs">{formatMB(Math.max(v.assigned_mb, v.startup_mb))}</td>
@@ -50,6 +54,7 @@ export function ServerVMsTab({ vms, live }: { vms: ServerVM[]; live: HostMetrics
           </table>
         )}
       </div>
+      {canCreate && <NewWorkerModal open={creating} onClose={() => setCreating(false)} serverID={serverID} />}
     </div>
   );
 }

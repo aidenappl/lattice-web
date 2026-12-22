@@ -24,6 +24,7 @@ import { LoadError, loadErrorReason } from "@/components/ui/load-error";
 import { Checkbox } from "@/components/ui/checkbox";
 import { BulkActionBar } from "@/components/ui/bulk-action-bar";
 import { timeAgo, canEdit, isAdmin } from "@/lib/utils";
+import { NewWorkerModal } from "@/components/vms/NewWorkerModal";
 import { useAdminSocket, AdminSocketEvent } from "@/hooks/useAdminSocket";
 import { useSelection } from "@/hooks/useSelection";
 import { useBulkAction } from "@/hooks/useBulkAction";
@@ -68,6 +69,7 @@ export default function WorkersPage() {
   const user = useUser();
   const editable = canEdit(user);
   const admin = isAdmin(user);
+  const [newVM, setNewVM] = useState(false);
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -273,6 +275,11 @@ export default function WorkersPage() {
             Manage your infrastructure workers
           </div>
         </div>
+        {admin && (
+          <Button variant="secondary" className="mr-2" onClick={() => setNewVM(true)}>
+            New worker VM
+          </Button>
+        )}
         {editable && (
           <Button
             variant={showForm ? "secondary" : "primary"}
@@ -692,6 +699,7 @@ WORKER_NAME=${createdWorker.name}`}
         </div>
         )}
       </div>
+      {admin && <NewWorkerModal open={newVM} onClose={() => setNewVM(false)} />}
     </div>
   );
 }
