@@ -26,6 +26,8 @@ import {
   faCloudArrowUp,
   faRobot,
   faBolt,
+  faWarehouse,
+  faDownload,
 } from "@fortawesome/free-solid-svg-icons";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { useAuth } from "@/store/hooks";
@@ -51,11 +53,13 @@ const SIDEBAR_GROUPS: NavGroup[] = [
       { path: "/", label: "Dashboard", icon: faGauge },
       { path: "/deployments", label: "Deployments", icon: faRocket },
       { path: "/audit-log", label: "Audit Log", icon: faClipboardList },
+      { path: "/updates", label: "Updates", icon: faDownload },
     ],
   },
   {
     group: "Infrastructure",
     items: [
+      { path: "/servers", label: "Servers", icon: faWarehouse },
       { path: "/workers", label: "Workers", icon: faServer },
       { path: "/stacks", label: "Stacks", icon: faLayerGroup },
       { path: "/containers", label: "Containers", icon: faCubes },

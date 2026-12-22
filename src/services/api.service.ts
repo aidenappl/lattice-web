@@ -463,7 +463,7 @@ const executeRequest = async <T>(
     token: string | null,
 ): Promise<ApiResponse<T>> => {
     const method = (config.method ?? "GET").toUpperCase();
-    const needsCsrf = method === "POST" || method === "PUT" || method === "DELETE";
+    const needsCsrf = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
 
     const requestConfig: AxiosRequestConfig = {
         ...config,

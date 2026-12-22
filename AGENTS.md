@@ -134,6 +134,9 @@ Every page is a client route rendered inside `DashboardLayout`. Dynamic segments
 | `/workers` | `workers/page.tsx` | Worker fleet list with status, live CPU / memory / disk meters (seeded from `reqGetOverview().worker_metrics`, then updated from `worker_heartbeat` payloads), search, clickable rows; bulk upgrade runner / start / stop containers / reboot (admin) / delete |
 | `/workers/[id]` | `workers/[id]/page.tsx` | Worker detail: live metrics (the disk gauge adds "N GB free (x%)", red with "Low:" at the API's `low_disk` thresholds, `lib/disk.ts` `diskFree`), info, infra, stacks, tokens (multi-select delete), container stats (stale samples from removed containers dropped via `dropStaleSamples`), edit/reboot/upgrade |
 | `/workers/[id]/metrics` | `workers/[id]/metrics/page.tsx` | Full metric charts (CPU/mem/disk/net) for one worker. The worker and its metrics load independently: a slow or failed `/metrics` call shows an inline error with Retry instead of a page-wide spinner |
+| `/servers` | `servers/page.tsx` | Hyper-V servers running lattice-host (APL-924): name, OS + build/UBR, connected/maintenance, vCPU and RAM capacity bars split into Lattice workers / unmanaged VMs / host reserve / free (`lib/servers.ts` `cpuSplit`/`ramSplit`), VM counts, pending updates (total · security · critical), reboot pending age, licence countdown (eval in days), agent version. Live CPU via the admin socket's `server_metrics`. **Add server** (admin) opens `components/servers/JoinTokenModal.tsx`: a one-time join token and the PowerShell one-liner (`installCommand`) |
+| `/servers/[id]` | `servers/[id]/page.tsx` | Server detail. Header refresh buttons (`POST /refresh {what}`, editor, disabled while disconnected). Alerts panel (`ServerAlertsPanel`): active conditions, snooze 1h/8h/1d/7d, unsnooze, start/end maintenance, shown to **editors** because the API guards them with `RequireEditor`. Tabs in `components/servers/`: Overview (live gauges, server info, capacity, health checks with evidence, noisy neighbours), Metrics (recharts over `range` 1h…2y with update-install markers), Hardware (system, CPU, DIMM slot map, disks with wear/temperature evidence, NICs, vSwitches), VMs (managed and unmanaged), Storage (volumes with growth trend and days-to-full from `/forecast`, golden images), Network (live adapter rates/errors/drops, vSwitches), Updates (patch level, KB links, reboot reasons, licence, Defender, pending with filters, install history), Services / Events (service and event-log health checks), Settings (**admin**: name, overcommit, RAM reserve, storage path, vSwitch, remove; the API takes these from a browser session only, `error_code 4031` for tokens) |
+| `/updates` | `updates/page.tsx` | Fleet updates: every server (Windows Update) and worker VM (apt) from `GET /admin/updates`, plus every unmanaged VM from each server's `/vms` as "unknown: no agent", so nothing is silently missing. Filters and fleet totals |
 | `/stacks` | `stacks/page.tsx` | Stack cards with search + status/worker filters; select cards for bulk deploy / restart / start / stop / move to worker / export / delete |
 | `/stacks/new` | `stacks/new/page.tsx` | Create stack (or import compose) |
 | `/stacks/[id]` | `stacks/[id]/page.tsx` | Edit form (`StackEditForm`) includes **Image Cleanup**: `image_prune_keep` (APL-86, lattice-api ≥ #28; -1 off, 0–20 previous images per repository kept after a successful deploy, default 2), labelled by `lib/disk.ts` `pruneLabel`, hidden when the API doesn't send the field and only sent when changed. Stack detail tabs: containers, compose YAML editor, env (lock toggle per key sets `secret_env_keys` — the API masks those values as `***` for non-admins and keeps the stored value when `***` is saved back; only admins can unmark. Declared secrets and keys that look sensitive are masked in the editor until revealed. Each key shows the compose services whose `${KEY}` reference uses it, keys no service references are flagged `unused`, and references with no stack or global value are listed: a plain `${VAR}`/`$VAR` reaches the container as literal text, a required `${VAR:?}`/`${VAR?}` fails the deploy with a 400 (listed separately), and fallback forms (`${VAR:-x}`, `-`, `:+`, `+`) are fine unset since lattice-api v1.9.14 expands them: `lib/compose-refs.ts`, APL-669. lattice-web never edits compose when an env var is added; the reference is always typed into the compose tab), logs, deployments, deploy tokens (multi-select delete), dependency graph. Export / Save as template (modal) / Delete live in the header's `⋯` menu |
@@ -158,7 +161,7 @@ Every page is a client route rendered inside `DashboardLayout`. Dynamic segments
 | `/settings` | `settings/page.tsx` | Version checks + service updates + outgoing webhooks (CRUD, test, enable/disable; bulk test / enable / disable / delete) |
 | `/profile` | `profile/page.tsx` | Self profile: name, password, avatar (`reqUpdateSelf`) |
 
-Sidebar order (from `components/layout/Sidebar.tsx`): Dashboard, Deployments, Audit Log, Workers,
+Sidebar order (from `components/layout/Sidebar.tsx`): Dashboard, Deployments, Audit Log, Updates, Servers, Workers,
 Stacks, Containers, Databases, Networks, Registries, Env Variables, Templates, Automations, Backups,
 Authentication, Notifications, AI Management, Settings — with a Profile link in the footer.
 
@@ -172,6 +175,7 @@ The `data<T>` you receive is `lattice-api`'s `data` field, already unwrapped by 
 | `api.service.ts` | **The client itself** | `fetchApi<T>`, `startProactiveRefresh`, `stopProactiveRefresh` (no `req*` — it's the transport) |
 | `auth.service.ts` | Session | `reqGetSelf`, `reqLogin`, `reqLogout`, `reqUpdateSelf` |
 | `admin.service.ts` | Fleet + instance config | `reqGetOverview`, `reqGetFleetMetrics`, `reqGetAnomalies`, `reqGetAuditLog`, `reqGetUsers`/`reqCreateUser`/`reqUpdateUser`/`reqDeleteUser`, `reqGetVersions`/`reqRefreshVersions`/`reqUpdateAPI`/`reqUpdateWeb`, webhooks CRUD+test, global env-var CRUD, SMTP get/update/test, notification prefs, SSO get/update, `reqSearch`, API-token CRUD |
+| `servers.service.ts` | Servers (lattice-host) | `reqGetServers`/`reqGetServer`, `reqGetServerInventory`/`Health`/`Updates`/`Capacity`/`VMs`/`Forecast`/`Alerts`, `reqGetServerMetrics(id, range)`, `reqGetServerVMMetrics`, `reqGetFleetUpdates` (`/admin/updates`), `reqCreateServerJoinToken`, `reqUpdateServer` (PATCH), `reqDeleteServer`, `reqRefreshServer`, `reqSetServerMaintenance`/`reqEndServerMaintenance`, `reqSnoozeServerAlert`/`reqDeleteServerSnooze`. `fetchApi` sends `X-CSRF-Token` on PATCH too (lattice-api checks every non-GET method) |
 | `workers.service.ts` | Workers | `reqGetWorkers`/`reqGetWorker`/`reqCreateWorker`/`reqUpdateWorker`/`reqDeleteWorker`, tokens CRUD, `reqGetWorkerMetrics`, `reqRebootWorker`, `reqUpgradeRunner`, `reqStopAllContainers`/`reqStartAllContainers`, `reqGetWorkerContainerStats`, `reqForceRemoveContainer` |
 | `stacks.service.ts` | Stacks + containers | stack CRUD, `reqDeployStack`, `reqGetAllContainers`/`reqGetContainer`/`reqGetContainers`, container CRUD, `reqGetContainerLogs`/`reqGetLifecycleLogs`/`reqGetContainerMetrics`, 8 lifecycle actions (`reqStart/Stop/Kill/Restart/Pause/Unpause/Remove/RecreateContainer`), `reqImportCompose`/`reqUpdateCompose`/`reqSyncCompose`, stack start/stop/restart, `reqExportStack`/`reqImportStackExport`, deploy-token CRUD |
 | `deployments.service.ts` | Deployments | `reqGetDeployments(params?)` (`stack_id`, `status`, `limit`, `offset` — filter server-side), `reqGetDeployment`/`reqGetDeploymentLogs`, `reqApproveDeployment`, `reqRollbackDeployment` |
@@ -776,6 +780,7 @@ dev check          # optional but recommended: eslint + prettier --check + tsc -
 
 Update this AGENTS.md **in the same change** when you:
 
+- **Servers fixture mode:** `node scripts/mock-servers-api.mjs` serves an admin `/auth/self` and seeded fake `/admin/servers*` + `/admin/updates` data on :8787; run `NEXT_PUBLIC_LATTICE_API=http://localhost:8787 npx next dev -p 3031` to tophat the Servers pages without a Hyper-V host. Keep it in step with lattice-api's handler shapes.
 - **Add/remove/rename a page** → update the **Page map** and the Sidebar order note.
 - **Add/retype a service function** → update the **Service map** (and add the matching `req*`).
 - **Change the Redux store shape** (new slice, new state field, new thunk) → update **Redux store
@@ -789,3 +794,21 @@ Update this AGENTS.md **in the same change** when you:
   the gap here explicitly, so the next agent knows it was a decision, not an oversight — and check
   whether `lattice-mcp` needs the parallel tool.
 </content>
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
