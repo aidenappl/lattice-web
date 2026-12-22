@@ -1,7 +1,7 @@
 // Pure helpers for the Servers pages (APL-924). Everything here is tested in
 // servers.test.ts; the pages only render what these return.
 import type {
-    Server, ServerCapacitySummary, ServerHealthCheck, ServerLicence, ServerUpdate, HostMetricsVM, ServerVM, User,
+    HostMetrics, Server, ServerCapacitySummary, ServerHealthCheck, ServerLicence, ServerUpdate, HostMetricsVM, ServerVM, User,
 } from "@/types";
 import { isAdmin } from "./utils";
 
@@ -137,6 +137,16 @@ export function noisyNeighbours(live: HostMetricsVM[] | null | undefined, vms: S
         name: (a, b) => a.name.localeCompare(b.name),
     };
     return rows.sort((a, b) => cmp[by](a, b) || a.name.localeCompare(b.name));
+}
+
+/**
+ * The admin socket's server_metrics payload as HostMetrics.
+ * SAFETY: lattice-api sends exactly the host_metrics payload it received
+ * (routers/server_ingest.go); the socket hook only types payloads as records.
+ * Readers treat every array field as possibly null.
+ */
+export function asHostMetrics(payload: Record<string, unknown>): HostMetrics {
+    return payload as unknown as HostMetrics;
 }
 
 /** The PowerShell an admin pastes on the host to enrol it with a fresh join token. */

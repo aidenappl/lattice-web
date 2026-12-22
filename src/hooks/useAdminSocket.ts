@@ -6,6 +6,7 @@ import { refreshSession } from "@/services/api.service";
 export type AdminSocketEvent = {
     type: string;
     worker_id?: number;
+    server_id?: number;
     payload?: Record<string, unknown>;
 };
 
@@ -215,6 +216,9 @@ export function sendAdminMessage(msg: Record<string, unknown>): void {
  *  - worker_heartbeat        { ... metrics }
  *  - worker_connected        { worker_id }
  *  - worker_disconnected     { worker_id }
+ *  - server_metrics          { server_id, payload: HostMetrics } (every ~15 s per connected host; the
+ *                              API tags it topic server:<id>, which this socket receives without subscribing)
+ *  - server_updated          { server_id }
  */
 export function useAdminSocket(onEvent: EventHandler): void {
     // Keep the handler ref up to date without changing the subscriber identity
