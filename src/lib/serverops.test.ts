@@ -61,6 +61,8 @@ describe("plan expiry", () => {
     it("recognises the run handlers' expired refusal", () => {
         expect(planExpired({ status: 409, error_code: 1000, error_message: "the plan expired: plan again" })).toBe(true);
         expect(planExpired({ status: 410, error_code: 4108, error_message: "" })).toBe(true);
+        expect(planExpired({ status: 409, error_code: 4113, error_message: "plan expired" })).toBe(true);
+        expect(planExpired({ status: 409, error_code: 1000, error_message: "", data: { code: "plan_expired" } })).toBe(true);
         expect(planExpired({ status: 409, error_code: 1000, error_message: "the plan was already used (queued)" })).toBe(false);
         expect(planExpired({ status: 400, error_code: 1000, error_message: "plan expired" })).toBe(false);
     });

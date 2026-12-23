@@ -108,12 +108,13 @@ export function confirmMatches(names: string[], typed: string[]): boolean {
 }
 
 /**
- * A run refused because its plan expired. lattice-api's run handlers
- * (routers/HandleServerOps.router.go) answer 409 "the plan expired: plan
- * again" with the generic code; 4108 (plan_expired) is accepted too.
+ * A run refused because its plan expired: 4113 (data.code "plan_expired",
+ * the server-ops run routes) or the VM plans' 4108. Until 4113 ships, the
+ * run handlers' 409 "the plan expired: plan again" (generic code) is matched.
  */
-export function planExpired(err: Pick<ApiError, "status" | "error_message" | "error_code">): boolean {
-    if (err.error_code === 4108) return true;
+export function planExpired(err: Pick<ApiError, "status" | "error_message" | "error_code" | "data">): boolean {
+    if (err.error_code === 4113 || err.error_code === 4108) return true;
+    if ((err.data as { code?: unknown } | undefined)?.code === "plan_expired") return true;
     return err.status === 409 && /plan expired/i.test(err.error_message ?? "");
 }
 
