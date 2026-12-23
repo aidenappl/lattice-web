@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { confirmMatches, formatDuration, maintenanceLeftOn, opPriority, opSteps, opTimeline, runRefusals, stuckItems } from "./serverops";
+import type { ServerOpPlan } from "@/types";
+import { confirmMatches, diffPlans, formatCountdown, formatDuration, maintenanceLeftOn, msUntilExpiry, opPriority, opSteps, opTimeline, planExpired, runRefusals, stuckItems } from "./serverops";
 
 describe("opTimeline", () => {
     it("swaps the work step by kind", () => {
@@ -52,5 +53,57 @@ describe("misc", () => {
         expect(runRefusals({ status: 409, data: { refusals: { sterling: refusal } } }).sterling.server_id).toBe(1);
         expect(runRefusals({ status: 400, data: { refusals: {} } })).toEqual({});
         expect(stuckItems(refusal).map((i) => `${i.kind}:${i.name}`)).toEqual(["stack:web", "database:pg"]);
+    });
+});
+
+describe("plan expiry", () => {
+    const set = (iso: string[]) => ({ plans: iso.map((expires_at, i) => ({ plan_id: `p${i}`, operation_id: i, server_id: i, expires_at, plan: {} as never })) });
+    it("recognises the run handlers' expired refusal", () => {
+        expect(planExpired({ status: 409, error_code: 1000, error_message: "the plan expired: plan again" })).toBe(true);
+        expect(planExpired({ status: 410, error_code: 4108, error_message: "" })).toBe(true);
+        expect(planExpired({ status: 409, error_code: 4113, error_message: "plan expired" })).toBe(true);
+        expect(planExpired({ status: 409, error_code: 1000, error_message: "", data: { code: "plan_expired" } })).toBe(true);
+        expect(planExpired({ status: 409, error_code: 1000, error_message: "the plan was already used (queued)" })).toBe(false);
+        expect(planExpired({ status: 400, error_code: 1000, error_message: "plan expired" })).toBe(false);
+    });
+    it("counts down to the earliest plan of a rolling set", () => {
+        const now = Date.parse("2026-12-22T10:00:00Z");
+        expect(msUntilExpiry(set(["2026-12-22T10:15:00Z", "2026-12-22T10:14:00Z"]), now)).toBe(14 * 60_000);
+        expect(msUntilExpiry(set(["2026-12-22T09:59:00Z"]), now)).toBeLessThan(0);
+        expect(msUntilExpiry(set([]), now)).toBe(Infinity);
+    });
+    it("formats the countdown", () => {
+        expect(formatCountdown(14 * 60_000 + 5_000)).toBe("14:05");
+        expect(formatCountdown(999)).toBe("0:01");
+        expect(formatCountdown(-5)).toBe("0:00");
+    });
+});
+
+describe("diffPlans", () => {
+    const plan = (o: Partial<ServerOpPlan>): ServerOpPlan => ({
+        kind: "patch", server_id: 1, server_name: "sterling", updates: [], reboot_required: false, managed_vms: [], workers: [],
+        unmanaged_vms: [], requires_unmanaged_ack: false, blockers: [], ready: true, estimated_downtime: { total_s: 60 } as never, ...o,
+    });
+    const entry = (p: ServerOpPlan) => ({ plan_id: "x", operation_id: 1, server_id: p.server_id, expires_at: "", plan: p });
+    const upd = (title: string) => ({ id: title, title, classification: "", severity: null, size_bytes: 0, reboot_required: true });
+    it("lists added and gone updates, VMs, stacks and blockers", () => {
+        const before = plan({ updates: [upd("KB1")], managed_vms: [{ vm_id: 1, name: "w1", status: "", state: "", running: true, worker_id: 1 }], blockers: [] });
+        const after = plan({
+            updates: [upd("KB1"), upd("KB2")], managed_vms: [], unmanaged_vms: [{ hv_id: "h", name: "dc", state: "Running", running: true }],
+            workers: [{ worker_id: 1, name: "w1", connected: true, stacks: [{ stack_id: 3, name: "web", movable: false } as never], databases: [] }],
+            blockers: ["stack web can't move"], ready: false,
+        });
+        expect(diffPlans({ plans: [entry(before)] }, { plans: [entry(after)] })).toEqual([{
+            server: "sterling",
+            changes: ["Updates added: KB2", "VMs added: dc (unmanaged)", "VMs gone: w1", "Stacks added: web on w1 (can't move)", "Blockers added: stack web can't move", "Now blocked"],
+        }]);
+    });
+    it("is empty when nothing changed, and notes servers in only one plan", () => {
+        const a = plan({ updates: [upd("KB1")] });
+        expect(diffPlans({ plans: [entry(a)] }, { plans: [entry(plan({ updates: [upd("KB1")] }))] })).toEqual([]);
+        const b = plan({ server_id: 2, server_name: "waterfall" });
+        expect(diffPlans({ plans: [entry(a)] }, { plans: [entry(b)] })).toEqual([
+            { server: "waterfall", changes: ["New in this plan"] }, { server: "sterling", changes: ["No longer in the plan"] },
+        ]);
     });
 });

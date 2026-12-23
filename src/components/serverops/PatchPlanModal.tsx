@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import type { ServerOpKind, ServerOpPlanEntry, ServerOpPlans, ServerOpRefusal } from "@/types";
+import type { PlanChange } from "@/lib/serverops";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { reqPlanRollingPatch, reqPlanServerOp, reqRunRollingPatch, reqRunServerOp } from "@/services/serverops.service";
 import { kbLink } from "@/lib/servers";
-import { confirmMatches, formatDuration, runRefusals, stuckItems } from "@/lib/serverops";
+import { confirmMatches, diffPlans, formatCountdown, formatDuration, msUntilExpiry, planExpired, runRefusals, stuckItems } from "@/lib/serverops";
 import { ToneText } from "@/components/servers/ServerUI";
 
 function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: boolean }) {
@@ -125,6 +126,49 @@ function Refusals({ refusals }: { refusals: Record<string, ServerOpRefusal> }) {
   );
 }
 
+function fetchPlans(ids: number[], kind: ServerOpKind) {
+  return ids.length > 1 ? reqPlanRollingPatch(ids) : reqPlanServerOp(ids[0], kind);
+}
+
+function planErrorText(res: { error_code: number; error_message: string }): string {
+  return res.error_code === 4031 ? "Patching needs an admin signed in through the browser" : res.error_message || "Planning failed";
+}
+
+/** Shown after an automatic re-plan: what differs from the plan the user was reviewing. */
+function Refreshed({ changes }: { changes: PlanChange[] }) {
+  return (
+    <div role="status" className="rounded-md border border-pending/40 bg-pending/10 p-3 text-xs space-y-1.5">
+      <div className="text-pending font-medium">Plan refreshed: review the changes</div>
+      <p className="text-secondary">The previous plan expired, so Lattice planned again. Confirm the new plan below.</p>
+      {changes.length === 0 ? <p className="text-secondary">Nothing changed.</p> : changes.map((c) => (
+        <div key={c.server}>
+          <div className="text-primary">{c.server}</div>
+          <ul className="pl-4 list-disc text-secondary">{c.changes.map((x) => <li key={x}>{x}</li>)}</ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Time left on the plan, ticking once a second while the modal shows one;
+ * onExpire runs from the tick once it reaches zero.
+ */
+function useCountdown(plans: ServerOpPlans | null, onExpire: (p: ServerOpPlans) => void): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!plans) return;
+    const tick = () => {
+      const t = Date.now();
+      setNow(t);
+      if (msUntilExpiry(plans, t) <= 0) onExpire(plans);
+    };
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [plans, onExpire]);
+  return plans ? msUntilExpiry(plans, now) : Infinity;
+}
+
 /**
  * Plan → review → typed confirmation → run, for one server (patch or rearm)
  * or a rolling patch over several. Session admin only.
@@ -137,28 +181,54 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
   const [ack, setAck] = useState(false);
   const [running, setRunning] = useState(false);
   const [refusals, setRefusals] = useState<Record<string, ServerOpRefusal> | null>(null);
+  const [refreshed, setRefreshed] = useState<PlanChange[] | null>(null);
+  const [replanning, setReplanning] = useState(false);
+  const replanFor = useRef<string | null>(null);
   const key = serverIDs.join(",");
 
   useEffect(() => {
     if (!open) return;
     let live = true;
-    const ids = key.split(",").map(Number);
-    void (ids.length > 1 ? reqPlanRollingPatch(ids) : reqPlanServerOp(ids[0], kind)).then((res) => {
+    void fetchPlans(key.split(",").map(Number), kind).then((res) => {
       if (!live) return;
       if (res.success) {
         setPlans(res.data);
         setTyped(res.data.plans.map(() => ""));
         setPlanError(null);
-      } else setPlanError(res.error_code === 4031 ? "Patching needs an admin signed in through the browser" : res.error_message || "Planning failed");
+      } else setPlanError(planErrorText(res));
     });
     return () => {
       live = false;
     };
   }, [open, key, kind]);
 
+  // Plan again (once per expired plan set), show what changed, and make the
+  // user confirm the new plan from scratch.
+  const replan = useCallback(async (old: ServerOpPlans) => {
+    const stamp = old.plans.map((e) => e.plan_id).join(",");
+    if (replanFor.current === stamp) return;
+    replanFor.current = stamp;
+    setReplanning(true);
+    const res = await fetchPlans(key.split(",").map(Number), kind);
+    setReplanning(false);
+    if (!res.success) {
+      setPlanError(planErrorText(res));
+      return;
+    }
+    setPlans(res.data);
+    setRefreshed(diffPlans(old, res.data));
+    setTyped(res.data.plans.map(() => ""));
+    setAck(false);
+    setRefusals(null);
+  }, [key, kind]);
+
+  const left = useCountdown(open ? plans : null, useCallback((p: ServerOpPlans) => void replan(p), [replan]));
+
   const close = () => {
     setPlans(null);
     setRefusals(null);
+    setRefreshed(null);
+    replanFor.current = null;
     setAck(false);
     setPlanError(null);
     onClose();
@@ -167,7 +237,7 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
   const names = plans?.plans.map((e) => e.plan.server_name) ?? [];
   const needsAck = plans?.plans.some((e) => e.plan.requires_unmanaged_ack) ?? false;
   const allReady = plans?.plans.every((e) => e.plan.ready) ?? false;
-  const canRun = !!plans && confirmMatches(names, typed) && (!needsAck || ack) && !running;
+  const canRun = !!plans && confirmMatches(names, typed) && (!needsAck || ack) && !running && !replanning && left > 0;
   const rolling = (plans?.plans.length ?? 0) > 1;
   const verb = kind === "rearm" ? "Rearm" : rolling ? "Start rolling patch" : "Patch";
 
@@ -183,6 +253,10 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
       toast.success(`${kind === "rearm" ? "Rearm" : "Patch"} started`);
       close();
       router.push(`/servers/operations/${res.data.operation.id}`);
+      return;
+    }
+    if (planExpired(res)) {
+      await replan(plans);
       return;
     }
     const r = runRefusals(res);
@@ -201,6 +275,8 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
     >
       {planError ? <div className="text-sm text-failed" role="alert">{planError}</div> : !plans ? <div className="text-sm text-muted">Planning…</div> : (
         <div className="space-y-3">
+          {replanning && <div className="text-xs text-muted" role="status">The plan expired: planning again…</div>}
+          {refreshed && <Refreshed changes={refreshed} />}
           {plans.plans.map((e) => <PlanSection key={e.plan_id} entry={e} rolling={rolling} />)}
           {!allReady && <p className="text-xs text-secondary">v1 never moves stacks: move the blocking stacks and databases to another worker (and deploy) first, or the run is refused.</p>}
           {refusals && <Refusals refusals={refusals} />}
@@ -216,7 +292,10 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
                 onChange={(e) => setTyped((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))} />
             ))}
           </div>
-          <p className="text-[11px] text-muted">Plan valid until {new Date(plans.plans[0].expires_at).toLocaleTimeString()}; it runs once.</p>
+          <p className="text-[11px] text-muted">
+            Plan expires in <span className={left < 60_000 ? "text-pending" : "text-secondary"} aria-live="off">{formatCountdown(left)}</span>
+            {" "}({new Date(plans.plans[0].expires_at).toLocaleTimeString()}); it runs once. An expired plan is replaced automatically.
+          </p>
         </div>
       )}
     </Modal>
