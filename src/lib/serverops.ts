@@ -1,6 +1,7 @@
-// Pure helpers for the patch / rearm UI (APL-931).
+// Pure helpers for the patch / rearm UI (APL-931), and the agent update and
+// image build operations that share its pages (APL-1024).
 
-import type { ApiError, ServerOperation, ServerOpKind, ServerOpPlan, ServerOpPlans, ServerOpRefusal, ServerOpStep } from "@/types";
+import type { ApiError, PlanStack, ServerOperation, ServerOpKind, ServerOpPlan, ServerOpPlans, ServerOpRefusal, ServerOpStep, TrackedOpKind } from "@/types";
 import type { Tone } from "./servers";
 
 export const STEP_LABELS: Record<string, string> = {
@@ -14,11 +15,39 @@ export const STEP_LABELS: Record<string, string> = {
     vm_start: "Start VMs",
     verify: "Verify",
     maintenance_off: "Maintenance off",
+    move_stacks: "Move stateless stacks",
+    move_stack: "Move stack",
+    // host_update (agent.update)
+    downloading: "Download release",
+    verifying: "Verify checksum",
+    swapping: "Swap agent binary",
+    restarting: "Restart agent",
+    // image_build (images.build)
+    build: "Build image",
+    // a terminal report without a step is logged under the kind
+    agent_update: "Agent update",
+    image_build: "Image build",
 };
 
+/** Agent updates and image builds: one host command, no plan, no maintenance. */
+export function isTrackedKind(kind: string): kind is TrackedOpKind {
+    return kind === "agent_update" || kind === "image_build";
+}
+
+export const OP_KIND_LABEL: Record<string, string> = {
+    patch: "Patch",
+    rearm: "Licence rearm",
+    agent_update: "Agent update",
+    image_build: "Image build",
+};
+
+export const opKindLabel = (kind: string) => OP_KIND_LABEL[kind] ?? kind;
+
 /** lattice-api's OpSteps(kind). */
-export function opSteps(kind: ServerOpKind | string): string[] {
-    return ["maintenance_on", "drain_check", "vm_shutdown", kind === "rearm" ? "licence_rearm" : "updates_install", "host_reboot", "host_return", "vm_start", "verify", "maintenance_off"];
+export function opSteps(kind: ServerOpKind | string, moveStateless = false): string[] {
+    if (kind === "agent_update") return ["downloading", "verifying", "swapping", "restarting"];
+    if (kind === "image_build") return ["build"];
+    return [...(moveStateless ? ["move_stacks"] : []), "maintenance_on", "drain_check", "vm_shutdown", kind === "rearm" ? "licence_rearm" : "updates_install", "host_reboot", "host_return", "vm_start", "verify", "maintenance_off"];
 }
 
 export const OP_STATUS_LABEL: Record<string, string> = {
@@ -59,7 +88,8 @@ export function opActive(status: string): boolean {
  * Whether maintenance is still on after the run ended: the report says so
  * (maintenance_left_on), else the P1 states and a plain failure leave it on.
  */
-export function maintenanceLeftOn(op: Pick<ServerOperation, "status" | "report">): boolean {
+export function maintenanceLeftOn(op: Pick<ServerOperation, "status" | "report"> & { kind?: string }): boolean {
+    if (op.kind && isTrackedKind(op.kind)) return false;
     const r = op.report?.maintenance_left_on;
     if (typeof r === "boolean") return r;
     return P1.has(op.status) || op.status === "failed";
@@ -67,16 +97,42 @@ export function maintenanceLeftOn(op: Pick<ServerOperation, "status" | "report">
 
 export type StepState = "done" | "active" | "failed" | "skipped" | "todo";
 
-/** One row per step of the kind, with its latest logged status. */
-export function opTimeline(op: Pick<ServerOperation, "kind" | "steps" | "status">): { step: string; label: string; state: StepState; at?: string; detail?: Record<string, unknown> }[] {
+export type TimelineStep = { step: string; label: string; state: StepState; at?: string; detail?: Record<string, unknown> };
+
+/**
+ * One row per step of the kind, with its latest logged status.
+ *
+ * Patch and rearm log each step's start and end. An agent update or image
+ * build logs only when the host moves to a step, plus one terminal entry, so
+ * a started step followed by a later one is done, the last one is active
+ * while the run is, and a succeeded run's steps are all done. Steps the host
+ * reported that the list does not know are appended in order.
+ */
+export function opTimeline(op: Pick<ServerOperation, "kind" | "steps" | "status"> & { move_stateless?: boolean }): TimelineStep[] {
     const last = new Map<string, ServerOpStep>();
     for (const s of op.steps ?? []) last.set(s.step, s);
-    return opSteps(op.kind).map((step) => {
+    const tracked = isTrackedKind(op.kind);
+    const known = opSteps(op.kind, op.move_stateless || last.has("move_stacks"));
+    const extra = [...last.keys()].filter((k) => !known.includes(k) && (tracked || k !== "move_stack"));
+    const steps = [...known, ...extra];
+    const lastLogged = Math.max(-1, ...steps.map((k, i) => (last.has(k) ? i : -1)));
+    return steps.map((step, i) => {
         const s = last.get(step);
         let state: StepState = "todo";
-        if (s) state = s.status === "ok" ? "done" : s.status === "failed" ? "failed" : s.status === "skipped" ? "skipped" : opActive(op.status) ? "active" : "failed";
+        if (s) {
+            if (s.status === "ok") state = "done";
+            else if (s.status === "failed") state = "failed";
+            else if (s.status === "skipped") state = "skipped";
+            else if (tracked && (i < lastLogged || op.status === "succeeded")) state = "done";
+            else state = opActive(op.status) ? "active" : "failed";
+        } else if (tracked && op.status === "succeeded" && i < lastLogged) state = "done";
         return { step, label: STEP_LABELS[step] ?? step, state, at: s?.at, detail: s?.detail };
     });
+}
+
+/** A move_stateless plan's stacks that the run moves first, with where to. */
+export function planMoves(plan: Pick<ServerOpPlan, "workers">): { stackID: number; name: string; from: string; target: PlanStack["move_target"] }[] {
+    return (plan.workers ?? []).flatMap((w) => (w.stacks ?? []).filter((s) => s.will_move).map((s) => ({ stackID: s.stack_id, name: s.name, from: w.name, target: s.move_target ?? null })));
 }
 
 export function formatDuration(s: number): string {
@@ -148,7 +204,8 @@ function planVMs(p: ServerOpPlan): string[] {
 }
 
 function planStacks(p: ServerOpPlan): string[] {
-    return (p.workers ?? []).flatMap((w) => (w.stacks ?? []).map((s) => `${s.name} on ${w.name}${s.movable ? "" : " (can't move)"}`));
+    return (p.workers ?? []).flatMap((w) => (w.stacks ?? []).map((s) =>
+        `${s.name} on ${w.name}${s.movable ? "" : " (can't move)"}${s.will_move ? ` (moves to ${s.move_target?.worker_name ?? "?"})` : ""}`));
 }
 
 function onePlanChanges(before: ServerOpPlan, after: ServerOpPlan): string[] {

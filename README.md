@@ -100,6 +100,7 @@ breaks** — use `dev:ssl` for anything involving login.
 - **Databases** — managed DB instances: provision, credentials, snapshots, start/stop/restart/remove, restore
 - **Registries** — configure/test Docker registries, browse repositories/tags
 - **Networks, volumes, backup destinations, global env vars, templates, webhooks**
+- **Servers** — Hyper-V hosts running lattice-host: capacity, health, metrics, updates, alerts and maintenance; patch, licence rearm and rolling patch runs (optionally moving stateless stacks off first) with a live step log; agent self-update (outdated badge) and golden-image builds; worker VMs with their provisioning timeline and seed-token rotation
 - **Automations** — a webhook or cron trigger plus ordered steps (redeploy containers across any stacks, HTTP requests), with a show-once webhook URL, the run-as identity on display, and a per-step run history
 - **Users & API tokens** — user CRUD + roles; API tokens for `lattice-mcp` / AI agents (the `/ai` page)
 - **Audit log**, **SSO/SMTP config**, **notification prefs**, **version checks & service updates**

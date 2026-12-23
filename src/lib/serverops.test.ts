@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerOpPlan } from "@/types";
-import { confirmMatches, diffPlans, formatCountdown, formatDuration, maintenanceLeftOn, msUntilExpiry, opPriority, opSteps, opTimeline, planExpired, runRefusals, stuckItems } from "./serverops";
+import { confirmMatches, diffPlans, formatCountdown, formatDuration, isTrackedKind, maintenanceLeftOn, msUntilExpiry, opKindLabel, opPriority, opSteps, opTimeline, planExpired, planMoves, runRefusals, stuckItems } from "./serverops";
 
 describe("opTimeline", () => {
     it("swaps the work step by kind", () => {
@@ -105,5 +105,68 @@ describe("diffPlans", () => {
         expect(diffPlans({ plans: [entry(a)] }, { plans: [entry(b)] })).toEqual([
             { server: "waterfall", changes: ["New in this plan"] }, { server: "sterling", changes: ["No longer in the plan"] },
         ]);
+    });
+});
+
+describe("agent update and image build operations", () => {
+    it("are tracked kinds with their own steps and labels", () => {
+        expect(isTrackedKind("agent_update")).toBe(true);
+        expect(isTrackedKind("image_build")).toBe(true);
+        expect(isTrackedKind("patch")).toBe(false);
+        expect(opSteps("agent_update")).toEqual(["downloading", "verifying", "swapping", "restarting"]);
+        expect(opSteps("image_build")).toEqual(["build"]);
+        expect(opKindLabel("agent_update")).toBe("Agent update");
+        expect(opKindLabel("image_build")).toBe("Image build");
+        expect(opKindLabel("rearm")).toBe("Licence rearm");
+    });
+    it("a step the host moved past is done; the latest is active while running", () => {
+        const t = opTimeline({ kind: "agent_update", status: "running", steps: [
+            { step: "downloading", status: "started", at: "a" }, { step: "verifying", status: "started", at: "b" },
+        ] });
+        expect(t.map((s) => s.state)).toEqual(["done", "active", "todo", "todo"]);
+        expect(t[0].label).toBe("Download release");
+    });
+    it("a succeeded update is all done", () => {
+        const t = opTimeline({ kind: "agent_update", status: "succeeded", steps: [
+            { step: "downloading", status: "started", at: "a" }, { step: "swapping", status: "started", at: "b" }, { step: "restarting", status: "ok", at: "c" },
+        ] });
+        expect(t.map((s) => s.state)).toEqual(["done", "done", "done", "done"]);
+    });
+    it("a failure without a step is logged under the kind and shown last", () => {
+        const t = opTimeline({ kind: "image_build", status: "failed", steps: [
+            { step: "build", status: "started", at: "a" }, { step: "image_build", status: "failed", at: "b", detail: { message: "apt failed" } },
+        ] });
+        expect(t.map((s) => [s.step, s.state])).toEqual([["build", "done"], ["image_build", "failed"]]);
+    });
+    it("never leaves maintenance on", () => {
+        expect(maintenanceLeftOn({ kind: "agent_update", status: "failed", report: null })).toBe(false);
+        expect(maintenanceLeftOn({ kind: "patch", status: "failed", report: null })).toBe(true);
+    });
+});
+
+describe("move stateless", () => {
+    it("adds the move_stacks step first", () => {
+        expect(opSteps("patch", true)[0]).toBe("move_stacks");
+        expect(opSteps("patch")[0]).toBe("maintenance_on");
+        const t = opTimeline({ kind: "patch", status: "running", move_stateless: true, steps: [{ step: "move_stacks", status: "started", at: "a" }, { step: "move_stack", status: "ok", at: "b" }] });
+        expect(t[0]).toMatchObject({ step: "move_stacks", label: "Move stateless stacks", state: "active" });
+        expect(t.some((s) => s.step === "move_stack")).toBe(false);
+    });
+    it("lists the stacks a plan moves and where", () => {
+        const target = { worker_id: 9, worker_name: "w9", server_id: 2, free_memory_mb: 8192 };
+        const moves = planMoves({ workers: [{ worker_id: 1, name: "w1", connected: true, databases: [], stacks: [
+            { stack_id: 3, name: "web", movable: true, will_move: true, move_target: target } as never,
+            { stack_id: 4, name: "db-ui", movable: false } as never,
+        ] }] });
+        expect(moves).toEqual([{ stackID: 3, name: "web", from: "w1", target }]);
+    });
+    it("diffPlans shows a stack's move target", () => {
+        const base = { kind: "patch" as const, server_id: 1, server_name: "s", updates: [], reboot_required: false, managed_vms: [], unmanaged_vms: [],
+            requires_unmanaged_ack: false, blockers: [], ready: true, estimated_downtime: { total_s: 1 } as never };
+        const w = (will: boolean) => [{ worker_id: 1, name: "w1", connected: true, databases: [], stacks: [
+            { stack_id: 3, name: "web", movable: true, will_move: will, move_target: will ? { worker_id: 9, worker_name: "w9", server_id: 2 } : null } as never] }];
+        const e = (p: ServerOpPlan) => ({ plan_id: "x", operation_id: 1, server_id: 1, expires_at: "", plan: p });
+        expect(diffPlans({ plans: [e({ ...base, workers: w(false) })] }, { plans: [e({ ...base, workers: w(true) })] })[0].changes)
+            .toEqual(["Stacks added: web on w1 (moves to w9)", "Stacks gone: web on w1"]);
     });
 });

@@ -16,6 +16,7 @@ import { useAdminSocket, type AdminSocketEvent } from "@/hooks/useAdminSocket";
 import { useUser } from "@/store/hooks";
 import { isAdmin, timeAgo } from "@/lib/utils";
 import { formatMB } from "@/lib/servers";
+import { tokenRotationView } from "@/lib/hostops";
 import { destroyBlockers, destroyConfirmed, formatSpec, vmCreatedBy, vmErrorMessage, vmInFlight, vmStatusTone } from "@/lib/vms";
 import { KV, Panel, ToneText } from "@/components/servers/ServerUI";
 import { VMProgress } from "@/components/vms/VMProgress";
@@ -114,6 +115,7 @@ export default function VMDetailPage() {
   if (!vm) return <PageLoader />;
 
   const destroyed = vm.status === "destroyed";
+  const rotation = tokenRotationView(vm);
 
   return (
     <div>
@@ -170,6 +172,15 @@ export default function VMDetailPage() {
               {vm.online_at && <KV label="Online since">{new Date(vm.online_at).toLocaleString()}</KV>}
               {vm.destroyed_at && <KV label="Destroyed">{new Date(vm.destroyed_at).toLocaleString()}</KV>}
               <KV label="Plan" mono>{vm.plan_id}</KV>
+              {rotation && (
+                <KV label="Seed token">
+                  <span title={rotation.detail}>
+                    <ToneText tone={rotation.tone}>{rotation.label}</ToneText>
+                    {vm.token_rotated_at && <span className="text-muted"> · {new Date(vm.token_rotated_at).toLocaleString()}</span>}
+                  </span>
+                  <span className="block text-[11px] text-muted max-w-xs text-right">{rotation.detail}</span>
+                </KV>
+              )}
             </dl>
           </Panel>
         </div>

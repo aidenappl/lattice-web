@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fixture mode for tophatting the Servers, VM and patch pages (APL-924, APL-930, APL-931) without a real
+// Fixture mode for tophatting the Servers, VM and patch pages (APL-924, APL-930, APL-931, APL-1024) without a real
 // lattice-api or Hyper-V host: a tiny HTTP server answering /auth/self (an
 // admin) and every /admin/servers* + /admin/updates route with seeded fake
 // data, in the shapes lattice-api's handlers return. Any other GET answers an
@@ -12,6 +12,15 @@
 //     API's 409 "the plan expired: plan again", and every re-plan adds one
 //     more update so the modal's "Plan refreshed" diff has something to show.
 //
+// Host ops (APL-1024): sterling's agent is outdated and allows agent.update
+// but not images.build (so Build image shows disabled with the reason);
+// waterfall is offline. Its images include a stale build. POST
+// .../agent/update and .../images/build start a running operation (an
+// update mid-verify, a build with progress) and answer it; a second one
+// on the same server answers 409 busy. HOSTOPS_WRITABLE=1 lets sterling
+// build images too. Patch plans honour move_stateless
+// (web-preview moves to bare-metal-2; queue and orders-pg still block).
+//
 // Nothing here is real: names, ids and numbers are made up.
 import http from "node:http";
 
@@ -21,9 +30,11 @@ const iso = (msAgo) => new Date(now - msAgo).toISOString();
 const H = 3_600_000, D = 24 * H;
 
 const servers = [
-  { id: 1, name: "sterling", hostname: "sterling.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2849, edition: "Windows Server 2022 Datacenter Evaluation", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.4.0", capabilities: {}, writable_modules: ["hyperv"], status: "online", last_seen_at: iso(8_000), cpu_overcommit_ratio: 2, ram_reserve_mb: 8192, vm_storage_path: "D:\\Hyper-V", vm_vswitch: "External", maintenance_until: null, updated_at: iso(D), created_at: iso(30 * D), agent_provisioning_enabled: true, connected: true },
-  { id: 2, name: "waterfall", hostname: "waterfall.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2700, edition: "Windows Server 2022 Standard", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.3.2", capabilities: {}, writable_modules: [], status: "offline", last_seen_at: iso(3 * H), cpu_overcommit_ratio: 1.5, ram_reserve_mb: 4096, vm_storage_path: null, vm_vswitch: null, maintenance_until: iso(-6 * H), updated_at: iso(D), created_at: iso(30 * D), agent_provisioning_enabled: false, connected: false },
+  { id: 1, name: "sterling", hostname: "sterling.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2849, edition: "Windows Server 2022 Datacenter Evaluation", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.4.0", agent_latest_version: "v0.5.0", agent_outdated: true, image_names: ["ubuntu-2404"], capabilities: {}, writable_modules: ["hyperv", "agent.update"], status: "online", last_seen_at: iso(8_000), cpu_overcommit_ratio: 2, ram_reserve_mb: 8192, vm_storage_path: "D:\\Hyper-V", vm_vswitch: "External", maintenance_until: null, updated_at: iso(D), created_at: iso(30 * D), agent_provisioning_enabled: true, connected: true },
+  { id: 2, name: "waterfall", hostname: "waterfall.lan", os_family: "windows", os_version: "10.0.20348", build: "20348", ubr: 2700, edition: "Windows Server 2022 Standard", hypervisor: "Hyper-V 10.0.20348", agent_version: "v0.3.2", agent_latest_version: "v0.5.0", agent_outdated: true, image_names: [], capabilities: {}, writable_modules: [], status: "offline", last_seen_at: iso(3 * H), cpu_overcommit_ratio: 1.5, ram_reserve_mb: 4096, vm_storage_path: null, vm_vswitch: null, maintenance_until: iso(-6 * H), updated_at: iso(D), created_at: iso(30 * D), agent_provisioning_enabled: false, connected: false },
 ];
+
+if (process.env.HOSTOPS_WRITABLE === "1") servers[0].writable_modules.push("images.build");
 
 const vms = {
   1: [
@@ -35,6 +46,14 @@ const vms = {
   2: [
     { hv_id: "7a2d0b3f-2222-4c3b-8d2e-000000000001", name: "lattice-vm-14", state: "Running", vcpus: 4, startup_mb: 8192, assigned_mb: 8192, lattice_vm_id: 14, managed: true, observed_at: iso(3 * H) },
   ],
+};
+
+const images = {
+  1: [
+    { name: "ubuntu-2404", version: "2026.11.12", os: "Ubuntu 24.04.1 LTS", path: "D:\\Hyper-V\\images\\ubuntu-2404-2026.11.12.vhdx", sha256: "9f2c4e81b07d3a6c55e1f0d28a4b7c93e1d0f6a2b8c4d5e6f708192a3b4c5d6e", size_bytes: 3.4 * 1024 ** 3, built_at: iso(41 * D), observed_at: iso(10 * 60_000) },
+    { name: "ubuntu-2404", version: "2026.10.02", os: "Ubuntu 24.04.1 LTS", path: "D:\\Hyper-V\\images\\ubuntu-2404-2026.10.02.vhdx", sha256: "41aa07c3e9b2d8f61c5e4d3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a190807", size_bytes: 3.3 * 1024 ** 3, built_at: iso(82 * D), observed_at: iso(10 * 60_000) },
+  ],
+  2: [],
 };
 
 const capacity = (id) => {
@@ -180,8 +199,8 @@ const presets = [{ name: "S", vcpu: 2, ram_mb: 4096, disk_gb: 40 }, { name: "M",
 const steps = (n) => ["clone_image", "resize_disk", "seed_iso", "new_vm", "configure", "start"].slice(0, n).map((st, i) => ({ job_id: "vm-12-create-1", op: "create", step: st, status: "running", at: iso((20 - i) * 60_000) }));
 const vmBase = { image: "ubuntu-2404", mac: "00:15:5D:0A:0B:10", unifi_reservation: null, job_id: "vm-x-create-1", attempt: 1, drift: null, pending_spec: null, created_by_user_id: 1, created_by_token_id: null, agent_session: null, ref: null, plan_id: "plan-fixture", provisioning_at: iso(H), destroyed_at: null, failed_at: null, updated_at: iso(60_000) };
 const vmRows = [
-  { ...vmBase, id: 12, server_id: 1, worker_id: 4, name: "lattice-vm-12", vcpu: 8, ram_mb: 16384, disk_gb: 160, ip: "10.0.20.31", hv_id: vms[1][0].hv_id, status: "online", step: "joined", steps: steps(6), error: null, console_tail: "[  OK  ] Reached target Cloud-init target.\nlattice-runner: joined as worker 4", reason: "CI build capacity", online_at: iso(6 * D), created_at: iso(6 * D) },
-  { ...vmBase, id: 13, server_id: 1, worker_id: 5, name: "lattice-vm-13", vcpu: 8, ram_mb: 16384, disk_gb: 160, ip: "10.0.20.32", hv_id: vms[1][1].hv_id, status: "online", step: "joined", steps: steps(6), error: null, console_tail: null, created_by_user_id: null, created_by_token_id: 7, agent_session: "umber-walrus", ref: "APL-930", reason: "load test for the deploy queue", online_at: iso(2 * D), created_at: iso(2 * D) },
+  { ...vmBase, id: 12, token_rotation: "rotated", token_rotated_at: iso(6 * D - 5 * 60_000), server_id: 1, worker_id: 4, name: "lattice-vm-12", vcpu: 8, ram_mb: 16384, disk_gb: 160, ip: "10.0.20.31", hv_id: vms[1][0].hv_id, status: "online", step: "joined", steps: steps(6), error: null, console_tail: "[  OK  ] Reached target Cloud-init target.\nlattice-runner: joined as worker 4", reason: "CI build capacity", online_at: iso(6 * D), created_at: iso(6 * D) },
+  { ...vmBase, id: 13, token_rotation: "failed", token_rotated_at: null, server_id: 1, worker_id: 5, name: "lattice-vm-13", vcpu: 8, ram_mb: 16384, disk_gb: 160, ip: "10.0.20.32", hv_id: vms[1][1].hv_id, status: "online", step: "joined", steps: steps(6), error: null, console_tail: null, created_by_user_id: null, created_by_token_id: 7, agent_session: "umber-walrus", ref: "APL-930", reason: "load test for the deploy queue", online_at: iso(2 * D), created_at: iso(2 * D) },
   { ...vmBase, id: 15, server_id: 1, worker_id: null, name: "lattice-vm-15", vcpu: 4, ram_mb: 8192, disk_gb: 80, ip: "10.0.20.35", hv_id: null, status: "provisioning", step: "configure", steps: steps(5), error: null, console_tail: "Hyper-V: VM lattice-vm-15 created\nSetting processor count 4\nSetting memory 8192 MB\nAttaching seed.iso", reason: "preview environments", online_at: null, created_at: iso(4 * 60_000) },
   { ...vmBase, id: 16, server_id: 2, worker_id: null, name: "lattice-vm-16", vcpu: 2, ram_mb: 4096, disk_gb: 40, ip: null, hv_id: null, status: "failed", step: "awaiting_join", steps: steps(6), error: "awaiting_join: runner did not join within 15 minutes", console_tail: "cloud-init[812]: url_helper.py: Calling 'http://169.254.169.254' failed\ncloud-init[812]: lattice-runner install: could not resolve lattice-api", attempt: 2, created_by_user_id: null, created_by_token_id: 7, agent_session: "umber-walrus", ref: "APL-931", reason: "smoke test", online_at: null, failed_at: iso(10 * 60_000), created_at: iso(40 * 60_000) },
 ];
@@ -229,11 +248,12 @@ function vmRoute(method, path, body) {
 }
 
 // ---- Server operations (APL-931) ----
-const opPlan = (id, kind, rolling) => {
+const opPlan = (id, kind, rolling, move = false) => {
   const s = servers.find((x) => x.id === id);
   const one = id === 1;
+  const bare = { worker_id: 2, worker_name: "bare-metal-2", server_id: null, free_memory_mb: 12288 };
   return {
-    kind, server_id: id, server_name: s.name,
+    kind, ...(move ? { move_stateless: true } : {}), server_id: id, server_name: s.name,
     updates: kind === "patch" && one ? [
       { id: "u1", title: "2026-12 Cumulative Update for Microsoft server operating system version 21H2 for x64-based Systems (KB5048654)", classification: "Security Updates", severity: "Critical", size_bytes: 412e6, reboot_required: true },
       { id: "u2", title: "2026-12 Cumulative Update for .NET Framework 3.5, 4.8 and 4.8.1 (KB5048702)", classification: "Security Updates", severity: "Important", size_bytes: 88e6, reboot_required: false },
@@ -241,12 +261,12 @@ const opPlan = (id, kind, rolling) => {
     reboot_required: one, licence: kind === "rearm" ? { name: "Windows(R), ServerDatacenterEval edition", status: "licensed", eval: true, expires_at: iso(-12 * D), rearms_remaining: 5 } : null,
     managed_vms: one ? [{ vm_id: 12, name: "lattice-vm-12", status: "online", state: "Running", running: true, worker_id: 4 }, { vm_id: 13, name: "lattice-vm-13", status: "online", state: "Running", running: true, worker_id: 5 }] : [{ vm_id: 14, name: "lattice-vm-14", status: "online", state: "Running", running: true, worker_id: 6 }],
     workers: one ? [
-      { worker_id: 4, name: "lattice-vm-12", connected: true, vm_id: 12, stacks: [{ stack_id: 21, name: "web-preview", worker_id: 4, movable: true, targets: [{ worker_id: 6, worker_name: "lattice-vm-14", server_id: 2, in_rolling_set: rolling }, { worker_id: 2, worker_name: "bare-metal-2", server_id: null }], only_targets_in_rolling_set: false }], databases: [] },
+      { worker_id: 4, name: "lattice-vm-12", connected: true, vm_id: 12, stacks: [{ stack_id: 21, name: "web-preview", worker_id: 4, movable: true, targets: [{ worker_id: 6, worker_name: "lattice-vm-14", server_id: 2, in_rolling_set: rolling, free_memory_mb: 3072 }, bare], only_targets_in_rolling_set: false, ...(move ? { will_move: true, move_target: bare } : {}) }], databases: [] },
       { worker_id: 5, name: "lattice-vm-13", connected: true, vm_id: 13, stacks: [{ stack_id: 22, name: "queue", worker_id: 5, movable: false, reasons: ["named volume queue-data"], targets: [] }], databases: ["orders-pg"] },
     ] : [{ worker_id: 6, name: "lattice-vm-14", connected: true, vm_id: 14, stacks: [], databases: [] }],
     unmanaged_vms: one ? [{ hv_id: vms[1][2].hv_id, name: "APLB Authority", state: "Running", running: true }, { hv_id: vms[1][3].hv_id, name: "build-scratch", state: "Off", running: false }] : [],
     requires_unmanaged_ack: one,
-    blockers: one ? ["stack web-preview is still on lattice-vm-12", "stack queue is still on lattice-vm-13", "database orders-pg is still on lattice-vm-13"] : [],
+    blockers: one ? [...(move ? [] : ["stack web-preview is still on lattice-vm-12"]), "stack queue is still on lattice-vm-13", "database orders-pg is still on lattice-vm-13"] : [],
     ready: !one,
     estimated_downtime: { vm_shutdown_s: 120, install_s: kind === "rearm" ? 30 : 1500, reboot_s: 300, vm_start_s: 180, total_s: kind === "rearm" ? 630 : 2100 },
   };
@@ -257,10 +277,10 @@ let planGen = 0;
 const withGen = (p, gen) => (p.kind !== "patch" || gen < 2 ? p : {
   ...p, updates: [...(p.updates ?? []), ...Array.from({ length: gen - 1 }, (_, i) => ({ id: `g${i}`, title: `2026-12 Security Update for Windows Defender (KB50600${10 + i})`, classification: "Definition Updates", severity: null, size_bytes: 2e6, reboot_required: false }))],
 });
-const planEntries = (ids, kind) => {
+const planEntries = (ids, kind, move = false) => {
   planGen++;
   const exp = Date.now() + PLAN_TTL_MS;
-  const out = { kind, plans: ids.map((id, i) => ({ plan_id: `plan-${kind}-${id}-g${planGen}`, operation_id: 100 + i, server_id: id, expires_at: new Date(exp).toISOString(), plan: withGen(opPlan(id, kind, ids.length > 1), planGen) })), ...(ids.length > 1 ? { rolling_id: `roll-g${planGen}` } : {}) };
+  const out = { kind, ...(move ? { move_stateless: true } : {}), plans: ids.map((id, i) => ({ plan_id: `plan-${kind}-${id}-g${planGen}`, operation_id: 100 + i, server_id: id, expires_at: new Date(exp).toISOString(), plan: withGen(opPlan(id, kind, ids.length > 1, move), planGen) })), ...(ids.length > 1 ? { rolling_id: `roll-g${planGen}` } : {}) };
   for (const e of out.plans) planExpiry.set(e.plan_id, exp);
   if (out.rolling_id) planExpiry.set(out.rolling_id, exp);
   return out;
@@ -279,6 +299,38 @@ const ops = [
     steps: stepLog([["maintenance_on", "ok"], ["drain_check", "ok"], ["vm_shutdown", "skipped"], ["licence_rearm", "ok"], ["host_reboot", "ok"], ["host_return", "ok"], ["vm_start", "skipped"], ["verify", "ok", { expires_at: "2027-03-30" }], ["maintenance_off", "ok"]], 20 * D),
     plan: opPlan(1, "rearm", false), report: { licence_after: { expires_at: "2027-03-30T00:00:00Z" }, status: "succeeded", maintenance_left_on: false }, error: null, job_id: null, ack_unmanaged_vms: true, created_by_user_id: 1, expires_at: iso(20 * D), started_at: iso(20 * D + 15 * 60_000), finished_at: iso(20 * D), updated_at: iso(20 * D), created_at: iso(20 * D + 16 * 60_000) },
 ];
+// Agent updates and image builds (APL-1024): one host command each.
+ops.push(
+  { id: 33, plan_id: "p33", kind: "agent_update", server_id: 1, rolling_id: null, rolling_index: null, status: "succeeded", step: "restarting",
+    steps: stepLog([["downloading", "started"], ["verifying", "started"], ["swapping", "started"], ["restarting", "ok", { version: "v0.4.0", from_version: "v0.3.2", starts: 1 }]], 25 * D),
+    plan: { version: "v0.4.0", from_version: "v0.3.2" }, report: { status: "succeeded", version: "v0.4.0", from_version: "v0.3.2", starts: 1 }, error: null, job_id: "srvjob-p33", ack_unmanaged_vms: false, created_by_user_id: 1, expires_at: null, started_at: iso(25 * D + 2 * 60_000), finished_at: iso(25 * D - 2 * 60_000), updated_at: iso(25 * D), created_at: iso(25 * D + 2 * 60_000) },
+  { id: 30, plan_id: "p30", kind: "image_build", server_id: 1, rolling_id: null, rolling_index: null, status: "failed", step: "build",
+    steps: stepLog([["build", "started", { line: "packer: waiting for SSH", minutes: 3, state: "running" }], ["build", "failed", { message: "apt-get update failed: temporary failure resolving archive.ubuntu.com" }]], 30 * D),
+    plan: { image: "ubuntu-2404", runner_ref: "latest" }, report: { status: "failed", error: "image_build_failed", message: "apt-get update failed: temporary failure resolving archive.ubuntu.com" }, error: "image_build_failed: apt-get update failed: temporary failure resolving archive.ubuntu.com", job_id: "srvjob-p30", ack_unmanaged_vms: false, created_by_user_id: 1, expires_at: null, started_at: iso(30 * D + 20 * 60_000), finished_at: iso(30 * D), updated_at: iso(30 * D), created_at: iso(30 * D + 20 * 60_000) },
+);
+let nextOp = 50;
+const busy409 = (id) => ({ __status: 409, body: { success: false, error: "conflict", error_message: "another operation is running or queued on this server", error_code: 1000, data: { reason: "busy", server_id: id } } });
+const notWritable409 = (id, mod) => ({ __status: 409, body: { success: false, error: "conflict", error_message: `the host does not allow ${mod}: add it to writable_modules in the host's host.yaml`, error_code: 1000, data: { reason: "module_not_writable", server_id: id, module: mod } } });
+function trackedStart(id, kind, body) {
+  const s = servers.find((x) => x.id === id);
+  if (!s) return undefined;
+  const mod = kind === "agent_update" ? "agent.update" : "images.build";
+  if (!(s.writable_modules ?? []).includes(mod)) return notWritable409(id, mod);
+  if (!s.connected) return { __status: 409, body: { success: false, error: "conflict", error_message: "the host is not connected", error_code: 1000, data: { reason: "disconnected", server_id: id, module: mod } } };
+  if (ops.some((o) => o.server_id === id && (o.status === "running" || o.status === "queued"))) return busy409(id);
+  const opID = nextOp++;
+  const op = kind === "agent_update"
+    ? { kind, step: "verifying", plan: { version: body?.version ?? s.agent_latest_version, from_version: s.agent_version }, report: null,
+        steps: stepLog([["downloading", "started", { bytes: 18_874_368 }], ["verifying", "started"]], 40_000) }
+    : { kind, step: "build", plan: { image: body?.image ?? "ubuntu-2404", runner_ref: body?.runner_ref ?? "latest" },
+        report: { progress: { line: "==> hyperv-iso.ubuntu: Waiting for SSH to become available...", minutes: 7, state: "running" } },
+        steps: stepLog([["build", "started", { line: "==> hyperv-iso.ubuntu: Creating build directory", minutes: 0, state: "running" }]], 7 * 60_000) };
+  const row = { id: opID, plan_id: `p${opID}`, server_id: id, rolling_id: null, rolling_index: null, status: "running", error: null, job_id: `srvjob-p${opID}`, ack_unmanaged_vms: false,
+    created_by_user_id: 1, expires_at: null, started_at: iso(7 * 60_000), finished_at: null, updated_at: iso(10_000), created_at: iso(7 * 60_000), ...op };
+  ops.unshift(row);
+  return row;
+}
+
 const refusal409 = (ids) => ({ __status: 409, body: { success: false, error: "conflict", error_message: "the run is refused: move the stacks and databases off the affected workers, or acknowledge unmanaged vms", error_code: 1000,
   data: { refusals: Object.fromEntries(ids.filter((id) => id === 1).map((id) => { const p = opPlan(id, "patch", ids.length > 1); return [p.server_name, { server_id: id, reason: "stacks or databases are still on affected workers", blockers: p.blockers, requires_unmanaged_ack: true, unmanaged_vms: p.unmanaged_vms, workers: p.workers }]; })) } } });
 
@@ -286,13 +338,15 @@ function opsRoute(method, path, body) {
   if (path === "/admin/servers/operations") return ops;
   let m = path.match(/^\/admin\/servers\/operations\/(\d+)$/);
   if (m) return ops.find((o) => o.id === Number(m[1]));
-  if (path === "/admin/servers/patch/plan") return planEntries(body?.server_ids ?? [], "patch");
+  if (path === "/admin/servers/patch/plan") return planEntries(body?.server_ids ?? [], "patch", !!body?.move_stateless);
   if (path === "/admin/servers/patch") {
     if (isExpired(body?.rolling_id)) return expired409;
     return body?.confirm_names?.length ? refusal409([1, 2]) : null;
   }
   m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)\/plan$/);
-  if (m) return planEntries([Number(m[1])], m[2]);
+  if (m) return planEntries([Number(m[1])], m[2], !!body?.move_stateless);
+  m = path.match(/^\/admin\/servers\/(\d+)\/(agent\/update|images\/build)$/);
+  if (m && method === "POST") return trackedStart(Number(m[1]), m[2] === "agent/update" ? "agent_update" : "image_build", body);
   m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)$/);
   if (m && method === "POST" && isExpired(body?.plan_id)) return expired409;
   if (m && method === "POST") return Number(m[1]) === 1 && m[2] === "patch" ? refusal409([1]) : { operation: ops[0] };
@@ -316,7 +370,7 @@ function route(method, path, body) {
     const id = Number(m[1]), sub = m[2] ?? "", s = servers.find((x) => x.id === id);
     if (!s) return undefined;
     if (method !== "GET") return { ok: true };
-    if (sub === "") return { server: s, live: live(id), capacity: capacity(id), connected: s.connected };
+    if (sub === "") return { server: s, images: images[id] ?? [], live: live(id), capacity: capacity(id), connected: s.connected };
     if (sub === "inventory") return inventory(id);
     if (sub === "health") return id === 1 ? health() : [];
     if (sub === "updates") return updates(id);

@@ -7,6 +7,7 @@ import {
 } from "@/lib/servers";
 import { CapacityBar, CapacityLegend, Dot, Empty, Evidence, Gauge, KV, Panel } from "./ServerUI";
 import { cn } from "@/lib/utils";
+import { ServerHostOps } from "./ServerHostOps";
 
 const SORTS: { key: VMSortKey; label: string }[] = [
   { key: "cpu", label: "CPU" },
@@ -15,11 +16,13 @@ const SORTS: { key: VMSortKey; label: string }[] = [
   { key: "name", label: "Name" },
 ];
 
-export function ServerOverviewTab({ detail, inventory, health, vms }: {
+export function ServerOverviewTab({ detail, inventory, health, vms, canOperate = false }: {
   detail: ServerDetail;
   inventory: ServerInventoryData | null;
   health: ServerHealthCheck[];
   vms: ServerVM[];
+  /** Session admin: the Update agent and Build image buttons. */
+  canOperate?: boolean;
 }) {
   const [sort, setSort] = useState<VMSortKey>("cpu");
   const { server: s, live, capacity: cap } = detail;
@@ -53,7 +56,7 @@ export function ServerOverviewTab({ detail, inventory, health, vms }: {
             <KV label="Hardware">{[inventory?.system?.manufacturer, inventory?.system?.model].filter(Boolean).join(" ") || null}</KV>
             <KV label="CPU">{inventory?.cpu?.model ? `${inventory.cpu.model} · ${inventory.cpu.sockets ?? "?"}S/${inventory.cpu.cores ?? "?"}C/${inventory.cpu.threads ?? "?"}T` : null}</KV>
             <KV label="Memory">{inventory?.memory?.total_mb ? `${formatMB(inventory.memory.total_mb)}${inventory.memory.ecc ? " ECC" : ""}` : null}</KV>
-            <KV label="Agent" mono>{s.agent_version}</KV>
+            <KV label="Agent" mono>{s.agent_version}{s.agent_outdated && s.agent_latest_version && <span className="text-pending font-sans"> · {s.agent_latest_version} out</span>}</KV>
             <KV label="Writable modules" mono>{(s.writable_modules ?? []).length ? (s.writable_modules ?? []).join(", ") : "none (read-only)"}</KV>
           </dl>
         </Panel>
@@ -75,6 +78,8 @@ export function ServerOverviewTab({ detail, inventory, health, vms }: {
           ) : <Empty>No capacity report yet.</Empty>}
         </Panel>
       </div>
+
+      <ServerHostOps detail={detail} canOperate={canOperate} />
 
       <Panel title={<>Health <span className="muted">{checks.length} checks</span></>}>
         {checks.length === 0 ? <Empty>No health report yet.</Empty> : (
