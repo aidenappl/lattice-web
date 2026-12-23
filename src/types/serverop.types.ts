@@ -1,8 +1,15 @@
 // Server patch / licence rearm operations (APL-931). Shapes follow
 // lattice-api's routers/server_patch_plan.go, routers/HandleServerOps.router.go
-// and query/server_operations.query.go.
+// and query/server_operations.query.go. Agent updates and image builds
+// (APL-1024, routers/server_tracked_ops.go) are operations too.
 
+/** Kinds with a plan and a typed confirmation. */
 export type ServerOpKind = "patch" | "rearm";
+
+/** One host command the API tracks as an operation (no plan, no maintenance). */
+export type TrackedOpKind = "agent_update" | "image_build";
+
+export type AnyServerOpKind = ServerOpKind | TrackedOpKind;
 
 export type ServerOpStatus =
     | "planned" | "queued" | "running" | "succeeded" | "failed" | "failed_blocked"
@@ -10,7 +17,8 @@ export type ServerOpStatus =
 
 export type PlanUpdate = { id: string; title: string; classification: string; severity: string | null; size_bytes: number; reboot_required: boolean };
 
-export type PlanTarget = { worker_id: number; worker_name: string; server_id: number | null; in_rolling_set?: boolean };
+/** free_memory_mb: the worker's latest metrics, omitted when it reported none (move_stateless). */
+export type PlanTarget = { worker_id: number; worker_name: string; server_id: number | null; in_rolling_set?: boolean; free_memory_mb?: number };
 
 export type PlanStack = {
     stack_id: number;
@@ -20,6 +28,9 @@ export type PlanStack = {
     reasons?: string[];
     targets: PlanTarget[] | null;
     only_targets_in_rolling_set?: boolean;
+    /** move_stateless plans: the run moves this stack to move_target before maintenance. */
+    will_move?: boolean;
+    move_target?: PlanTarget | null;
 };
 
 export type PlanWorker = { worker_id: number; name: string; connected: boolean; vm_id?: number; stacks: PlanStack[] | null; databases: string[] | null };
@@ -34,6 +45,7 @@ export type PlanLicence = { name: string; status: string; eval: boolean; expires
 
 export type ServerOpPlan = {
     kind: ServerOpKind;
+    move_stateless?: boolean;
     server_id: number;
     server_name: string;
     updates: PlanUpdate[] | null;
@@ -51,25 +63,31 @@ export type ServerOpPlan = {
 export type ServerOpPlanEntry = { plan_id: string; operation_id: number; server_id: number; expires_at: string; plan: ServerOpPlan };
 
 /** POST …/patch/plan, …/rearm/plan, /servers/patch/plan (rolling: rolling_id set, plans in run order). */
-export type ServerOpPlans = { kind: ServerOpKind; plans: ServerOpPlanEntry[]; rolling_id?: string };
+export type ServerOpPlans = { kind: ServerOpKind; plans: ServerOpPlanEntry[]; rolling_id?: string; move_stateless?: boolean };
+
+/** An agent update's or image build's plan: what was asked. */
+export type TrackedOpPlan = { version?: string; from_version?: string | null; allow_downgrade?: boolean; image?: string; runner_ref?: string };
 
 export type ServerOpStep = { step: string; status: "started" | "ok" | "failed" | "skipped" | string; detail?: Record<string, unknown>; at: string };
 
 export type ServerOperation = {
     id: number;
     plan_id: string;
-    kind: ServerOpKind;
+    kind: AnyServerOpKind | string;
     server_id: number;
     rolling_id: string | null;
     rolling_index: number | null;
     status: ServerOpStatus | string;
     step: string | null;
     steps: ServerOpStep[] | null;
-    plan: ServerOpPlan | null;
+    /** A ServerOpPlan for patch and rearm, a TrackedOpPlan for agent updates and image builds. */
+    plan: ServerOpPlan | TrackedOpPlan | null;
     report: Record<string, unknown> | null;
     error: string | null;
     job_id: string | null;
     ack_unmanaged_vms: boolean;
+    /** The run moves stateless stacks first (move_stacks step). */
+    move_stateless?: boolean;
     created_by_user_id: number | null;
     expires_at: string;
     started_at: string | null;

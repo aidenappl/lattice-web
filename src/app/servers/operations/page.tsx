@@ -8,12 +8,12 @@ import { reqGetServers } from "@/services/servers.service";
 import { PageLoader } from "@/components/ui/loading";
 import { LoadError, loadErrorReason } from "@/components/ui/load-error";
 import { timeAgo } from "@/lib/utils";
-import { OP_STATUS_LABEL, STEP_LABELS, opActive, opPriority, opStatusTone } from "@/lib/serverops";
+import { OP_STATUS_LABEL, STEP_LABELS, opActive, opKindLabel, opPriority, opStatusTone } from "@/lib/serverops";
 import { ToneText } from "@/components/servers/ServerUI";
 
 const POLL_MS = 5000;
 
-/** Patch and rearm history across servers, newest first (the API returns 50). */
+/** Patch, rearm, agent update and image build history across servers, newest first (the API returns 50). */
 export default function ServerOperationsPage() {
   const [ops, setOps] = useState<ServerOperation[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
@@ -56,7 +56,7 @@ export default function ServerOperationsPage() {
         <div className="flex-1">
           <div className="text-xs text-muted mb-1"><Link href="/servers" className="hover:text-primary">Servers</Link> /</div>
           <div className="page-title">Operations</div>
-          <div className="page-subtitle">Patch and licence rearm runs</div>
+          <div className="page-subtitle">Patch, licence rearm, agent update and image build runs</div>
         </div>
       </div>
       <div className="py-6">
@@ -66,14 +66,14 @@ export default function ServerOperationsPage() {
               <thead><tr><th>#</th><th>Server</th><th>Kind</th><th>Status</th><th className="hidden md:table-cell">Step</th><th className="hidden lg:table-cell">Started</th><th className="hidden lg:table-cell">Finished</th></tr></thead>
               <tbody>
                 {ops.length === 0 ? (
-                  <tr><td colSpan={7} className="text-center text-sm text-muted !py-12">No patch or rearm has run yet.</td></tr>
+                  <tr><td colSpan={7} className="text-center text-sm text-muted !py-12">No operation has run yet.</td></tr>
                 ) : ops.map((o) => {
                   const pri = opPriority(o.status);
                   return (
                     <tr key={o.id} className="!cursor-default">
                       <td><Link href={`/servers/operations/${o.id}`} className="text-primary hover:text-info mono">#{o.id}</Link></td>
                       <td className="text-xs"><Link href={`/servers/${o.server_id}`} className="hover:text-info">{name.get(o.server_id) ?? `#${o.server_id}`}</Link>{o.rolling_id && <span className="text-muted"> · rolling {(o.rolling_index ?? 0) + 1}</span>}</td>
-                      <td className="text-xs">{o.kind}</td>
+                      <td className="text-xs">{opKindLabel(o.kind)}</td>
                       <td className="text-xs"><ToneText tone={opStatusTone(o.status)}>{OP_STATUS_LABEL[o.status] ?? o.status}</ToneText>{pri && <span className="ml-1 text-[10px] mono text-failed">{pri}</span>}</td>
                       <td className="text-xs hidden md:table-cell text-secondary">{o.step ? (STEP_LABELS[o.step] ?? o.step) : "—"}</td>
                       <td className="text-xs hidden lg:table-cell">{o.started_at ? timeAgo(o.started_at) : "—"}</td>

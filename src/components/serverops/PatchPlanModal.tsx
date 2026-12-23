@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { reqPlanRollingPatch, reqPlanServerOp, reqRunRollingPatch, reqRunServerOp } from "@/services/serverops.service";
 import { kbLink } from "@/lib/servers";
-import { confirmMatches, diffPlans, formatCountdown, formatDuration, msUntilExpiry, planExpired, runRefusals, stuckItems } from "@/lib/serverops";
+import { confirmMatches, diffPlans, formatCountdown, formatDuration, msUntilExpiry, planExpired, planMoves, runRefusals, stuckItems } from "@/lib/serverops";
+import { formatMB } from "@/lib/servers";
 import { ToneText } from "@/components/servers/ServerUI";
 
 function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: boolean }) {
@@ -53,6 +54,8 @@ function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: bo
         </div>
       )}
 
+      {p.move_stateless && <MoveSummary entry={entry} />}
+
       <div>
         <div className="text-[11px] uppercase tracking-wider text-muted">Going down</div>
         {(p.managed_vms ?? []).length === 0 && workers.length === 0 ? <div className="text-xs text-secondary">No Lattice VMs or workers on this server.</div> : (
@@ -67,9 +70,13 @@ function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: bo
                   {(w.stacks ?? []).map((s) => (
                     <li key={s.stack_id}>
                       <Link href={`/stacks/${s.stack_id}`} className="text-info hover:underline">{s.name}</Link>{" "}
-                      {s.movable ? <ToneText tone="warn">movable</ToneText> : <ToneText tone="crit">can&apos;t move</ToneText>}
+                      {s.will_move ? <ToneText tone="ok">moves first</ToneText> : s.movable ? <ToneText tone="warn">movable</ToneText> : <ToneText tone="crit">can&apos;t move</ToneText>}
                       {(s.reasons ?? []).length > 0 && <span className="text-muted"> · {s.reasons!.join("; ")}</span>}
-                      {(s.targets ?? []).length > 0 && (
+                      {s.will_move && s.move_target ? (
+                        <span className="text-secondary"> → <Link href={`/workers/${s.move_target.worker_id}`} className="text-primary hover:text-info">{s.move_target.worker_name}</Link>
+                          {s.move_target.free_memory_mb != null && <span className="text-muted"> ({formatMB(s.move_target.free_memory_mb)} free)</span>}
+                        </span>
+                      ) : (s.targets ?? []).length > 0 && (
                         <span className="text-secondary"> · to {s.targets!.map((t) => `${t.worker_name}${t.in_rolling_set && rolling ? " (in this run)" : ""}`).join(", ")}</span>
                       )}
                       {s.only_targets_in_rolling_set && <ToneText tone="warn"> · only targets are in this run</ToneText>}
@@ -104,6 +111,21 @@ function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: bo
   );
 }
 
+/** What a move_stateless run moves before maintenance on this server. */
+function MoveSummary({ entry }: { entry: ServerOpPlanEntry }) {
+  const moves = planMoves(entry.plan);
+  return (
+    <div className="text-xs" aria-label={`Moves for ${entry.plan.server_name}`}>
+      <div className="text-[11px] uppercase tracking-wider text-muted">Moved first ({moves.length})</div>
+      {moves.length === 0 ? <div className="text-secondary">No stateless stack needs moving.</div> : (
+        <ul className="text-secondary space-y-0.5">
+          {moves.map((m) => <li key={m.stackID}>{m.name}: {m.from} → {m.target?.worker_name ?? "no target"}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Refusals({ refusals }: { refusals: Record<string, ServerOpRefusal> }) {
   return (
     <div role="alert" className="rounded-md border border-failed/40 bg-failed/10 p-3 text-xs space-y-2">
@@ -126,8 +148,8 @@ function Refusals({ refusals }: { refusals: Record<string, ServerOpRefusal> }) {
   );
 }
 
-function fetchPlans(ids: number[], kind: ServerOpKind) {
-  return ids.length > 1 ? reqPlanRollingPatch(ids) : reqPlanServerOp(ids[0], kind);
+function fetchPlans(ids: number[], kind: ServerOpKind, move: boolean) {
+  return ids.length > 1 ? reqPlanRollingPatch(ids, move) : reqPlanServerOp(ids[0], kind, move);
 }
 
 function planErrorText(res: { error_code: number; error_message: string }): string {
@@ -184,12 +206,15 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
   const [refreshed, setRefreshed] = useState<PlanChange[] | null>(null);
   const [replanning, setReplanning] = useState(false);
   const replanFor = useRef<string | null>(null);
+  const [move, setMove] = useState(false);
   const key = serverIDs.join(",");
 
+  // Plans again whenever the move toggle flips: a move_stateless plan is a
+  // different plan (stacks that will move stop blocking it).
   useEffect(() => {
     if (!open) return;
     let live = true;
-    void fetchPlans(key.split(",").map(Number), kind).then((res) => {
+    void fetchPlans(key.split(",").map(Number), kind, move).then((res) => {
       if (!live) return;
       if (res.success) {
         setPlans(res.data);
@@ -200,7 +225,7 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
     return () => {
       live = false;
     };
-  }, [open, key, kind]);
+  }, [open, key, kind, move]);
 
   // Plan again (once per expired plan set), show what changed, and make the
   // user confirm the new plan from scratch.
@@ -209,7 +234,7 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
     if (replanFor.current === stamp) return;
     replanFor.current = stamp;
     setReplanning(true);
-    const res = await fetchPlans(key.split(",").map(Number), kind);
+    const res = await fetchPlans(key.split(",").map(Number), kind, move);
     setReplanning(false);
     if (!res.success) {
       setPlanError(planErrorText(res));
@@ -220,9 +245,18 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
     setTyped(res.data.plans.map(() => ""));
     setAck(false);
     setRefusals(null);
-  }, [key, kind]);
+  }, [key, kind, move]);
 
   const left = useCountdown(open ? plans : null, useCallback((p: ServerOpPlans) => void replan(p), [replan]));
+
+  // The new plan replaces the old one: confirm it from scratch.
+  const toggleMove = (on: boolean) => {
+    setPlans(null);
+    setRefusals(null);
+    setRefreshed(null);
+    setAck(false);
+    setMove(on);
+  };
 
   const close = () => {
     setPlans(null);
@@ -230,6 +264,7 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
     setRefreshed(null);
     replanFor.current = null;
     setAck(false);
+    setMove(false);
     setPlanError(null);
     onClose();
   };
@@ -246,8 +281,8 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
     setRunning(true);
     setRefusals(null);
     const res = plans.rolling_id
-      ? await reqRunRollingPatch({ rolling_id: plans.rolling_id, confirm_names: typed, ack_unmanaged_vms: ack })
-      : await reqRunServerOp(plans.plans[0].server_id, kind, { plan_id: plans.plans[0].plan_id, confirm_name: typed[0], ack_unmanaged_vms: ack });
+      ? await reqRunRollingPatch({ rolling_id: plans.rolling_id, confirm_names: typed, ack_unmanaged_vms: ack, ...(move ? { move_stateless: true } : {}) })
+      : await reqRunServerOp(plans.plans[0].server_id, kind, { plan_id: plans.plans[0].plan_id, confirm_name: typed[0], ack_unmanaged_vms: ack, ...(move ? { move_stateless: true } : {}) });
     setRunning(false);
     if (res.success) {
       toast.success(`${kind === "rearm" ? "Rearm" : "Patch"} started`);
@@ -273,12 +308,19 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
       widthClass="max-w-2xl"
       footer={<><Button variant="ghost" onClick={close}>Cancel</Button><Button variant="destructive" loading={running} disabled={!canRun} onClick={run}>{verb}</Button></>}
     >
+      <label className="flex items-start gap-2 text-sm text-secondary mb-3">
+        <input type="checkbox" className="mt-1" checked={move} disabled={running || replanning} onChange={(e) => toggleMove(e.target.checked)} />
+        <span>
+          Move stateless stacks automatically
+          <span className="block text-[11px] text-muted">Before maintenance, Lattice redeploys each movable stack to the worker with the most free memory outside this run. Stateful stacks and databases still block.</span>
+        </span>
+      </label>
       {planError ? <div className="text-sm text-failed" role="alert">{planError}</div> : !plans ? <div className="text-sm text-muted">Planning…</div> : (
         <div className="space-y-3">
           {replanning && <div className="text-xs text-muted" role="status">The plan expired: planning again…</div>}
           {refreshed && <Refreshed changes={refreshed} />}
           {plans.plans.map((e) => <PlanSection key={e.plan_id} entry={e} rolling={rolling} />)}
-          {!allReady && <p className="text-xs text-secondary">v1 never moves stacks: move the blocking stacks and databases to another worker (and deploy) first, or the run is refused.</p>}
+          {!allReady && <p className="text-xs text-secondary">{move ? "Stacks that can't move and databases still block: move them to another worker (and deploy) first, or the run is refused." : "Move the blocking stacks and databases to another worker (and deploy) first, or turn on moving stateless stacks above; otherwise the run is refused."}</p>}
           {refusals && <Refusals refusals={refusals} />}
           {needsAck && (
             <label className="flex items-start gap-2 text-sm text-secondary">

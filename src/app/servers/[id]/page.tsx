@@ -31,6 +31,8 @@ import { ServerUpdatesTab } from "@/components/servers/ServerUpdatesTab";
 import { ServerServicesTab } from "@/components/servers/ServerServicesTab";
 import { ServerSettingsTab } from "@/components/servers/ServerSettingsTab";
 import { ServerAlertsPanel } from "@/components/servers/ServerAlertsPanel";
+import { AgentOutdatedBadge } from "@/components/servers/ServerHostOps";
+import { agentUpdateTarget } from "@/lib/hostops";
 
 type Tab = "overview" | "metrics" | "hardware" | "vms" | "storage" | "network" | "updates" | "services" | "settings";
 
@@ -130,7 +132,7 @@ export default function ServerDetailPage() {
             <span className="inline-flex items-center gap-1.5 text-xs font-normal text-secondary"><Dot tone={healthTone(worst)} />health {worst}</span>
           </div>
           <div className="page-subtitle">
-            <span className="mono">{s.hostname}</span> · {osHeadline(s)} · agent {s.agent_version ?? "—"} · seen {s.last_seen_at ? timeAgo(s.last_seen_at) : "never"}
+            <span className="mono">{s.hostname}</span> · {osHeadline(s)} · agent {s.agent_version ?? "—"} <AgentOutdatedBadge latest={agentUpdateTarget(s)} /> · seen {s.last_seen_at ? timeAgo(s.last_seen_at) : "never"}
           </div>
         </div>
         {editor && (
@@ -158,7 +160,7 @@ export default function ServerDetailPage() {
               </button>
             ))}
           </div>
-          {tab === "overview" && <ServerOverviewTab detail={detail} inventory={inventory?.data ?? null} health={health} vms={vms} />}
+          {tab === "overview" && <ServerOverviewTab detail={detail} inventory={inventory?.data ?? null} health={health} vms={vms} canOperate={admin} />}
           {tab === "metrics" && <ServerMetricsTab serverID={id} history={updates?.history ?? []} />}
           {tab === "hardware" && <ServerHardwareTab inventory={inventory?.data ?? null} collectedAt={inventory?.collected_at ?? null} health={health} />}
           {tab === "vms" && <ServerVMsTab vms={vms} live={detail.live?.metrics.vms ?? null} serverID={id} canCreate={admin} />}

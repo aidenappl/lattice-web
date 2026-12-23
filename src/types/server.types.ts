@@ -28,6 +28,24 @@ export type Server = {
     created_at: string;
     /** Whether the agent's socket is connected right now. */
     connected: boolean;
+    /** Golden image names the host reported (APL-1017). */
+    image_names?: string[] | null;
+    /** Latest lattice-host release, null until lattice-api resolved it (APL-1024). */
+    agent_latest_version?: string | null;
+    /** The agent's vX.Y.Z is older than agent_latest_version (never for dev builds). */
+    agent_outdated?: boolean;
+};
+
+/** A golden image on the host, from its last host_capacity (APL-1017). */
+export type ServerImage = {
+    name: string;
+    version: string;
+    os: string | null;
+    path: string | null;
+    sha256: string | null;
+    size_bytes: number;
+    built_at: string | null;
+    observed_at: string;
 };
 
 export type ServerCapacitySummary = {
@@ -81,6 +99,8 @@ export type ServerDetail = {
     live: ServerLiveSample | null;
     capacity: ServerCapacitySummary | null;
     connected: boolean;
+    /** By name, newest build first (APL-1017; absent on older APIs). */
+    images?: ServerImage[] | null;
 };
 
 export type ServerInventoryData = {

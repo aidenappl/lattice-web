@@ -2,6 +2,8 @@
 // around them (APL-929). Shapes follow lattice-api's structs/VM.struct.go,
 // routers/vm_service.go, routers/vm_fit.go and HandleVMAgentControls.
 
+export type VMTokenRotation = "pending" | "rotated" | "unsupported" | "failed";
+
 export type VMStatus = "pending" | "provisioning" | "online" | "failed" | "stopped" | "destroying" | "destroyed";
 
 export type VMSpec = { vcpu: number; ram_mb: number; disk_gb: number };
@@ -43,6 +45,13 @@ export type VM = {
     online_at: string | null;
     destroyed_at: string | null;
     failed_at: string | null;
+    /**
+     * Seed-token rotation after the runner joined (APL-930): null before the
+     * join; pending, rotated (seed token revoked), unsupported (the runner
+     * lacks token_rotate) or failed (seed token still valid).
+     */
+    token_rotation?: VMTokenRotation | null;
+    token_rotated_at?: string | null;
     updated_at: string;
     created_at: string;
 };

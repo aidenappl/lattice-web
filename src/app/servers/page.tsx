@@ -14,6 +14,7 @@ import { LoadError, loadErrorReason } from "@/components/ui/load-error";
 import { useAdminSocket, type AdminSocketEvent } from "@/hooks/useAdminSocket";
 import { useUser } from "@/store/hooks";
 import { timeAgo } from "@/lib/utils";
+import { agentUpdateTarget } from "@/lib/hostops";
 import {
   asHostMetrics, canManageServers, cpuSplit, ramSplit, updateCounts, rebootAge, licenceCountdown, osHeadline, formatMB,
 } from "@/lib/servers";
@@ -240,6 +241,7 @@ export default function ServersPage() {
                         <td className="hidden xl:table-cell text-xs"><ToneText tone={lic.tone}>{lic.label}</ToneText></td>
                         <td className="hidden md:table-cell text-xs">
                           <span className="mono text-secondary">{s.agent_version ?? "—"}</span>
+                          {agentUpdateTarget(s) && <span className="ml-1 badge badge-pending text-[10px]" title={`lattice-host ${s.agent_latest_version} is out`}>outdated</span>}
                           <div className="text-[11px] text-muted">{s.last_seen_at ? timeAgo(s.last_seen_at) : "never"}</div>
                         </td>
                       </tr>
