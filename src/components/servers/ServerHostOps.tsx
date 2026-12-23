@@ -24,11 +24,11 @@ export function AgentOutdatedBadge({ latest }: { latest: string | null }) {
 /** A disabled action with the reason next to it (screen readers get it as the description). */
 function Action({ id, label, blocked, onClick, loading }: { id: string; label: string; blocked: string | null; onClick: () => void; loading?: boolean }) {
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className="flex flex-col items-start gap-1">
       <Button size="sm" variant="secondary" disabled={!!blocked} loading={loading} onClick={onClick} aria-describedby={blocked ? `${id}-why` : undefined}>
         {label}
       </Button>
-      {blocked && <p id={`${id}-why`} className="text-[11px] text-muted max-w-xs text-right">{blocked}</p>}
+      {blocked && <p id={`${id}-why`} className="text-[11px] text-muted max-w-sm">{blocked}</p>}
     </div>
   );
 }
@@ -102,8 +102,12 @@ export function ServerHostOps({ detail, canOperate, now }: { detail: ServerDetai
         </div>
       </Panel>
 
-      <Panel title="Images" className="lg:col-span-2"
-        right={canOperate && <Action id="image-build" label="Build image" blocked={buildBlocked} onClick={() => setBuildOpen(true)} />}>
+      <Panel title="Images" className="lg:col-span-2" right={<span className="text-[11px] text-muted">stale after {IMAGE_STALE_DAYS} days</span>}>
+        {canOperate && (
+          <div className="px-4 pt-3">
+            <Action id="image-build" label="Build image" blocked={buildBlocked} onClick={() => setBuildOpen(true)} />
+          </div>
+        )}
         {rows.length === 0 ? <Empty>The host has reported no golden images.</Empty> : (
           <table className="data-table" aria-label="Golden images">
             <thead><tr><th>Name</th><th>Version</th><th>Built</th><th className="hidden md:table-cell">Size</th><th className="hidden lg:table-cell">SHA-256</th></tr></thead>
@@ -116,7 +120,7 @@ export function ServerHostOps({ detail, canOperate, now }: { detail: ServerDetai
                     {formatAgeDays(im.ageDays)}{im.ageDays != null && im.ageDays > 0 && " ago"}
                     {im.stale && <span className="badge badge-pending text-[10px] ml-1" title={`Older than ${IMAGE_STALE_DAYS} days: rebuild it`}>stale</span>}
                   </td>
-                  <td className="text-xs hidden md:table-cell">{im.size_bytes > 0 ? formatGB(im.size_bytes) : "—"}</td>
+                  <td className="text-xs hidden md:table-cell whitespace-nowrap">{im.size_bytes > 0 ? formatGB(im.size_bytes) : "—"}</td>
                   <td className="text-xs mono hidden lg:table-cell text-secondary" title={im.sha256 ?? undefined}>{shortSha(im.sha256)}</td>
                 </tr>
               ))}
