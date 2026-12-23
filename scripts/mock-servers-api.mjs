@@ -7,6 +7,10 @@
 //
 //   node scripts/mock-servers-api.mjs            # listens on :8787 (PORT to change)
 //   NEXT_PUBLIC_LATTICE_API=http://localhost:8787 PORT=3031 npx next dev
+//   PLAN_TTL_S=40 node scripts/mock-servers-api.mjs   # patch/rearm plans expire after 40 s
+//     (default 900, the API's 15 min); a run with an expired plan answers the
+//     API's 409 "the plan expired: plan again", and every re-plan adds one
+//     more update so the modal's "Plan refreshed" diff has something to show.
 //
 // Nothing here is real: names, ids and numbers are made up.
 import http from "node:http";
@@ -247,7 +251,22 @@ const opPlan = (id, kind, rolling) => {
     estimated_downtime: { vm_shutdown_s: 120, install_s: kind === "rearm" ? 30 : 1500, reboot_s: 300, vm_start_s: 180, total_s: kind === "rearm" ? 630 : 2100 },
   };
 };
-const planEntries = (ids, kind) => ({ kind, plans: ids.map((id, i) => ({ plan_id: `plan-${kind}-${id}`, operation_id: 100 + i, server_id: id, expires_at: new Date(now + 15 * 60_000).toISOString(), plan: opPlan(id, kind, ids.length > 1) })), ...(ids.length > 1 ? { rolling_id: "roll-1" } : {}) });
+const PLAN_TTL_MS = Number(process.env.PLAN_TTL_S ?? 900) * 1000;
+const planExpiry = new Map(); // plan_id or rolling_id -> ms
+let planGen = 0;
+const withGen = (p, gen) => (p.kind !== "patch" || gen < 2 ? p : {
+  ...p, updates: [...(p.updates ?? []), ...Array.from({ length: gen - 1 }, (_, i) => ({ id: `g${i}`, title: `2026-12 Security Update for Windows Defender (KB50600${10 + i})`, classification: "Definition Updates", severity: null, size_bytes: 2e6, reboot_required: false }))],
+});
+const planEntries = (ids, kind) => {
+  planGen++;
+  const exp = Date.now() + PLAN_TTL_MS;
+  const out = { kind, plans: ids.map((id, i) => ({ plan_id: `plan-${kind}-${id}-g${planGen}`, operation_id: 100 + i, server_id: id, expires_at: new Date(exp).toISOString(), plan: withGen(opPlan(id, kind, ids.length > 1), planGen) })), ...(ids.length > 1 ? { rolling_id: `roll-g${planGen}` } : {}) };
+  for (const e of out.plans) planExpiry.set(e.plan_id, exp);
+  if (out.rolling_id) planExpiry.set(out.rolling_id, exp);
+  return out;
+};
+const expired409 = { __status: 409, body: { success: false, error: "conflict", error_message: "the plan expired: plan again", error_code: 1000 } };
+const isExpired = (id) => (planExpiry.get(id) ?? Infinity) <= Date.now();
 const stepLog = (list, at0) => list.map(([step, status, detail], i) => ({ step, status, ...(detail ? { detail } : {}), at: iso(at0 - i * 60_000) }));
 const ops = [
   { id: 41, plan_id: "p41", kind: "patch", server_id: 2, rolling_id: null, rolling_index: null, status: "running", step: "updates_install",
@@ -268,10 +287,14 @@ function opsRoute(method, path, body) {
   let m = path.match(/^\/admin\/servers\/operations\/(\d+)$/);
   if (m) return ops.find((o) => o.id === Number(m[1]));
   if (path === "/admin/servers/patch/plan") return planEntries(body?.server_ids ?? [], "patch");
-  if (path === "/admin/servers/patch") return body?.confirm_names?.length ? refusal409([1, 2]) : null;
+  if (path === "/admin/servers/patch") {
+    if (isExpired(body?.rolling_id)) return expired409;
+    return body?.confirm_names?.length ? refusal409([1, 2]) : null;
+  }
   m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)\/plan$/);
   if (m) return planEntries([Number(m[1])], m[2]);
   m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)$/);
+  if (m && method === "POST" && isExpired(body?.plan_id)) return expired409;
   if (m && method === "POST") return Number(m[1]) === 1 && m[2] === "patch" ? refusal409([1]) : { operation: ops[0] };
   return null;
 }
