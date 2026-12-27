@@ -5,6 +5,7 @@ import "./globals.css";
 import StoreProvider from "@/store/StoreProvider";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { THEME_COLOR } from "@/lib/theme-color";
 
 const interTight = Inter_Tight({
   variable: "--font-inter-tight",
@@ -17,8 +18,15 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: THEME_COLOR.light },
+    { media: "(prefers-color-scheme: dark)", color: THEME_COLOR.dark },
+  ],
   width: "device-width",
   initialScale: 1,
+  // Run under the status bar / home indicator as a home-screen app; every
+  // edge-pinned surface pads itself by env(safe-area-inset-*) (globals.css).
+  viewportFit: "cover",
   // No maximumScale / userScalable: disabling zoom fails WCAG 1.4.4 and
   // makes 10–11px labels unreadable for anyone who needs to enlarge them.
 };
@@ -37,12 +45,15 @@ export const metadata: Metadata = {
       { url: "/favicon/favicon.svg", type: "image/svg+xml" },
     ],
     shortcut: "/favicon/favicon.ico",
-    apple: { url: "/favicon/apple-touch-icon.png", sizes: "180x180" },
   },
-  manifest: "/favicon/site.webmanifest",
+  // The manifest and apple-touch-icon links are in <head> below: the manifest
+  // needs crossOrigin, which metadata.manifest can't set.
   appleWebApp: {
+    capable: true,
     title: "Lattice",
+    statusBarStyle: "black-translucent",
   },
+  formatDetection: { telephone: false },
 };
 
 export default async function RootLayout({
@@ -60,6 +71,12 @@ export default async function RootLayout({
       className={`${interTight.variable} ${jetbrainsMono.variable} antialiased${isDark ? " dark" : ""}`}
       suppressHydrationWarning
     >
+      <head>
+        {/* Browsers fetch the manifest without cookies unless asked; if the edge
+            ever gates this host, /manifest.webmanifest and /icons/ must stay open. */}
+        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+      </head>
       <body>
         <StoreProvider>
           <ThemeProvider>

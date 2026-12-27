@@ -241,7 +241,7 @@ function ThemeToggle({
                 setOpen(false);
               }}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm cursor-pointer",
+                "menu-item flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm cursor-pointer",
                 theme === t
                   ? "bg-surface-alt text-primary"
                   : "text-secondary hover:bg-surface hover:text-primary",
@@ -286,7 +286,7 @@ function UserMenu() {
         className="icon-btn"
         onClick={() => setOpen(!open)}
         title="Account"
-        style={{ width: 32, height: 32 }}
+        aria-label="Account"
       >
         <Avatar src={user?.profile_image_url} name={user?.name} email={user?.email} size={24} />
       </button>
@@ -300,14 +300,14 @@ function UserMenu() {
           </div>
           <Link
             href="/profile"
-            className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-secondary hover:bg-surface hover:text-primary cursor-pointer w-full"
+            className="menu-item flex items-center gap-2 rounded-md px-3 py-2 text-sm text-secondary hover:bg-surface hover:text-primary cursor-pointer w-full"
             onClick={() => setOpen(false)}
           >
             <FontAwesomeIcon icon={faUser} className="h-3.5 w-3.5" />
             Profile
           </Link>
           <button
-            className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-failed hover:bg-surface cursor-pointer w-full"
+            className="menu-item flex items-center gap-2 rounded-md px-3 py-2 text-sm text-failed hover:bg-surface cursor-pointer w-full"
             onClick={async () => {
               setOpen(false);
               const { reqLogout } = await import("@/services/auth.service");

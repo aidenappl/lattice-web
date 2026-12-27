@@ -178,7 +178,7 @@ export function UpdateBanner() {
   };
 
   return (
-    <div className="sticky top-16 z-30 border-b border-[#3b82f6]/30 bg-[#3b82f6]/10 backdrop-blur-sm">
+    <div className="sticky top-[calc(var(--topbar-h)+var(--safe-t))] z-30 border-b border-[#3b82f6]/30 bg-[#3b82f6]/10 backdrop-blur-sm">
       <div className="mx-auto flex items-center justify-between gap-4 px-4 sm:px-6 lg:px-8 py-2.5 max-w-[1600px]">
         {/* Left: label + info tags */}
         <div className="flex items-center gap-3 min-w-0">

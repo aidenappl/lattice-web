@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
+import { THEME_COLOR } from "@/lib/theme-color";
 
 export type Theme = "light" | "dark" | "system";
 
@@ -100,6 +101,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const r = theme === "system" ? (mq.matches ? "dark" : "light") : theme;
       setResolved(r);
       document.documentElement.classList.toggle("dark", r === "dark");
+      // Point Safari's bars at the top bar's colour for the theme picked
+      // here, not only the device's scheme (layout.tsx emits one per scheme).
+      document
+        .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+        .forEach((m) => m.setAttribute("content", THEME_COLOR[r]));
     };
 
     resolve();

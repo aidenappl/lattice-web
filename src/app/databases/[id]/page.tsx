@@ -1601,7 +1601,7 @@ export default function DatabaseDetailPage() {
           the terminal only ever receives a container name, a worker and the
           command to run, never credentials. */}
       {consoleSession && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div className="overlay-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-5xl">
             <div className="flex items-center justify-between mb-2">
               <p className="text-xs text-white/70 font-mono">
