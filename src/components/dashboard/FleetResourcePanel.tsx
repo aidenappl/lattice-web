@@ -187,7 +187,7 @@ export function FleetResourcePanel({
               <button
                 key={r}
                 onClick={() => handleRangeChange(r)}
-                className={`px-2 py-1 rounded cursor-pointer font-medium ${
+                className={`seg-btn px-2 py-1 rounded cursor-pointer font-medium ${
                   range === r
                     ? "bg-background text-primary shadow-sm"
                     : "text-muted hover:text-primary"
@@ -203,7 +203,7 @@ export function FleetResourcePanel({
               <button
                 key={m}
                 onClick={() => setMetric(m)}
-                className={`px-2.5 py-1 rounded cursor-pointer font-medium ${
+                className={`seg-btn px-2.5 py-1 rounded cursor-pointer font-medium ${
                   metric === m
                     ? "bg-background text-primary shadow-sm"
                     : "text-muted hover:text-primary"

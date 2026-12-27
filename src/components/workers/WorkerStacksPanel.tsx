@@ -45,6 +45,7 @@ export default function WorkerStacksPanel({ stacks, containers, loading }: Worke
             return (
               <div key={stack.id}>
                 <button
+                  aria-expanded={isExpanded}
                   onClick={() =>
                     setExpandedStacks((prev) => {
                       const next = new Set(prev);
