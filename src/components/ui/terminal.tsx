@@ -183,7 +183,7 @@ export function Terminal({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+    <div className="overlay-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60">
       <div className="bg-[#0a0a0a] rounded-xl border border-border-subtle w-[90vw] max-w-4xl h-[70vh] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-4 py-2 border-b border-border-subtle bg-surface">
           <div className="flex items-center gap-2">

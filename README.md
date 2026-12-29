@@ -105,6 +105,7 @@ breaks** — use `dev:ssl` for anything involving login.
 - **Users & API tokens** — user CRUD + roles; API tokens for `lattice-mcp` / AI agents (the `/ai` page)
 - **Audit log**, **SSO/SMTP config**, **notification prefs**, **version checks & service updates**
 - **Dark-default theme** — light/system toggle, persisted across `.appleby.cloud` subdomains
+- **iPhone home-screen app** — installable (manifest + icons), runs under the status bar with safe-area padding, 44px touch targets and no zoom on focus
 
 ## Project structure
 

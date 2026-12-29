@@ -83,8 +83,8 @@ src/
     api/monitor/route.ts    # POST /api/monitor → same-origin relay for browser telemetry; adds the Monitor key server-side
     error.tsx               # route error boundary → reports client.error.boundary, offers "Try again"
     global-error.tsx        # root-layout failure → reports client.error.global; renders its own <html> (no app CSS)
-    layout.tsx              # Root layout: fonts, metadata, StoreProvider→ThemeProvider→DashboardLayout, SSR dark class from cookie
-    globals.css             # Tailwind v4 import + CSS-variable theme tokens (dark default, light override)
+    layout.tsx              # Root layout: fonts, metadata, viewport (viewport-fit=cover, theme-color), manifest + apple-touch-icon links, StoreProvider→ThemeProvider→DashboardLayout, SSR dark class from cookie
+    globals.css             # Tailwind v4 import + CSS-variable theme tokens (dark default, light override); ends with the home-screen app section (safe areas, touch sizing)
     page.tsx                # "/" dashboard (topology, KPIs, event stream, fleet resources)
     <feature>/page.tsx      # one page per feature, dynamic segments as [id]
   components/
@@ -106,10 +106,12 @@ src/
     StoreProvider.tsx       # singleton store + AppInitializer (boots session via reqGetSelf, gates render)
     slices/                 # authSlice, overviewSlice, workersSlice, stacksSlice, containersSlice (+ *.test.ts)
   hooks/                    # cross-cutting hooks (usePoll, useBackoffPoll, useAdminSocket, useContainerLogs, useSelection + useBulkAction for list bulk actions, …)
-  lib/                      # utils.ts (cn, isAdmin, canEdit, formatBytes, dropStaleSamples, …), version.ts, disk.ts (free-disk + low-disk thresholds shared by workers and the control plane, control-plane path labels, image prune choices), deployment-progress.ts, automations.ts, ws-reconnect.ts, sso.ts (silent SSO, return_to, sign-out), bulk.ts (runBulk/summarizeBulk), dotenv.ts (.env import/export), compose-refs.ts (`${VAR}` references per compose service), csv.ts (toCSV/downloadText), servers.ts, serverops.ts (patch/rearm/agent update/image build timelines, plan diffs and moves), hostops.ts (images, agent update, image build, seed-token rotation) (+ *.test.ts), monitor-server.ts (server-side Monitor)
+  lib/                      # theme-color.ts (the top bar's colour per theme, for theme-color metas), utils.ts (cn, isAdmin, canEdit, formatBytes, dropStaleSamples, …), version.ts, disk.ts (free-disk + low-disk thresholds shared by workers and the control plane, control-plane path labels, image prune choices), deployment-progress.ts, automations.ts, ws-reconnect.ts, sso.ts (silent SSO, return_to, sign-out), bulk.ts (runBulk/summarizeBulk), dotenv.ts (.env import/export), compose-refs.ts (`${VAR}` references per compose service), csv.ts (toCSV/downloadText), servers.ts, serverops.ts (patch/rearm/agent update/image build timelines, plan diffs and moves), hostops.ts (images, agent update, image build, seed-token rotation) (+ *.test.ts), monitor-server.ts (server-side Monitor)
   types/                    # domain types; index.ts re-exports all + ApiResponse/ApiSuccess/ApiError/SearchResults/ApiToken
   test/setup.ts             # Vitest + jest-dom setup
 ```
+
+Outside `src/`: `public/manifest.webmanifest` + `public/icons/` (home-screen app: 192, 512, maskable 512, 180 apple-touch-icon; regenerate with `node scripts/make-pwa-icons.mjs` from `public/lattice-logo-dark.svg`), `public/favicon/` (browser favicons; its old `site.webmanifest` is no longer linked), `scripts/` (fixture servers and the icon script), `docs/screenshots/`.
 
 There is **no** `context/` or `tools/` directory (the global standard lists them as optional).
 Shared client helpers live in `lib/`; providers are plain components (`ThemeProvider`,
@@ -337,6 +339,26 @@ different worktrees at once; `env: "prod"` tophats https://lattice.appleby.cloud
   event stream, stack chips, tab counts) to 12px, and uppercase labels (`.kpi-label`, `.badge`,
   table headers) to 11px with tighter tracking so they wrap instead of clipping. Desktop keeps the
   dense sizes. Inline `style={{ fontSize }}` bypasses this, so prefer the classes.
+- **Installed iPhone app (home-screen PWA).** Lattice is used from an iPhone home screen. `layout.tsx`
+  sets `viewportFit: "cover"`, `appleWebApp` (`capable`, `statusBarStyle: "black-translucent"`) and
+  light/dark `themeColor` = the top bar's `--background` (`lib/theme-color.ts`; `ThemeProvider`
+  repoints the metas at the theme picked in the app), and links `/manifest.webmanifest` with
+  `crossOrigin="use-credentials"` (should the edge ever gate this host, `/manifest.webmanifest` and
+  `/icons/` must stay open). So the page runs under the status bar and home indicator, and every
+  edge-pinned surface pads itself with `--safe-t/r/b/l` (`env(safe-area-inset-*)`, 0 in a browser
+  tab, +12px at the top in standalone on touch for iOS 26's scroll-edge band): the top bar (which is
+  `sticky` on phones), the sidebar/drawer, `.app-content`, `.bulk-bar`, the toasts
+  (`containerStyle` in `DashboardLayout`), the command palette and every dialog backdrop
+  (`.overlay-backdrop`: Modal, the terminal, the database console). New fixed or sticky UI must do
+  the same; a new full-screen overlay gets `.overlay-backdrop`. Full heights use `100dvh` after a
+  `100vh` fallback. Under `@media (max-width: 768px), (pointer: coarse)`: fields are 16px (no iOS
+  zoom on focus; in `@layer base` with `!important` because filter bars use `!text-sm`; the code
+  editor's `<pre>` follows its textarea), and buttons (`.btn*`, `Button` via `.ui-btn`), icon
+  buttons, nav items, tabs, menu items (`.menu-item`), breadcrumb and page-header links are ≥44px;
+  switches, checkboxes, segmented options (`.segmented-option`, `.seg-btn`) and `dd > a` keep their
+  look and get a 44px hit area from an invisible `::before`. Never disable zoom (no
+  `maximumScale`/`userScalable`). Desktop with a mouse is pixel-identical to before. Screenshots:
+  `docs/screenshots/pwa-baseline/`.
 - **Clickable controls are `<button>`s.** The topology view switcher used `<div onClick>`; it is now a
   `role="group"` of `aria-pressed` buttons (`.segmented-option` resets button chrome). Use the
   same for any new segmented control.

@@ -108,6 +108,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       />
       <Toaster
         position="bottom-right"
+        // Clear the home indicator and, in landscape, the sensor housing
+        // (the insets are 0 in a browser tab; globals.css defines --safe-*).
+        containerStyle={{
+          top: "calc(16px + var(--safe-t))",
+          right: "calc(16px + var(--safe-r))",
+          bottom: "calc(16px + var(--safe-b))",
+          left: "calc(16px + var(--safe-l))",
+        }}
         toastOptions={{
           style: {
             background: "var(--surface)",
