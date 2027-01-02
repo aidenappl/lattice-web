@@ -1,22 +1,34 @@
-import type { ServerOperation, ServerOpKind, ServerOpPlans } from "@/types";
+import type { ServerOperation, ServerOpKind, ServerOpPlanFlags, ServerOpPlans } from "@/types";
 import { fetchApi } from "./api.service";
 
 // Server patch / rearm (APL-931). Plans and runs are session-admin only
 // (the API answers 4031 to API tokens); reads are open to any signed-in role.
 // A run's 409 keeps data.refusals in ApiError.data.
 
-/** moveStateless plans a run that moves the stateless stacks off first (will_move / move_target per stack). */
-export const reqPlanServerOp = (serverID: number, kind: ServerOpKind, moveStateless = false) =>
-    fetchApi<ServerOpPlans>({ method: "POST", url: `/admin/servers/${serverID}/${kind}/plan`, data: moveStateless ? { move_stateless: true } : undefined });
+/** The flags that are set, as body fields (the API reads a missing one as false). */
+export function planFlagsBody(flags: ServerOpPlanFlags): ServerOpPlanFlags {
+    return { ...(flags.move_stateless ? { move_stateless: true } : {}), ...(flags.accept_stateful_downtime ? { accept_stateful_downtime: true } : {}) };
+}
 
-export const reqPlanRollingPatch = (serverIDs: number[], moveStateless = false) =>
-    fetchApi<ServerOpPlans>({ method: "POST", url: "/admin/servers/patch/plan", data: moveStateless ? { server_ids: serverIDs, move_stateless: true } : { server_ids: serverIDs } });
+/**
+ * move_stateless plans a run that moves the stateless stacks off first (will_move / move_target per
+ * stack); accept_stateful_downtime (APL-1388) lets what can't move go down with the host instead of
+ * blocking (downtime[]). No body when neither is set.
+ */
+export const reqPlanServerOp = (serverID: number, kind: ServerOpKind, flags: ServerOpPlanFlags = {}) => {
+    const data = planFlagsBody(flags);
+    return fetchApi<ServerOpPlans>({ method: "POST", url: `/admin/servers/${serverID}/${kind}/plan`, data: Object.keys(data).length > 0 ? data : undefined });
+};
 
-export const reqRunServerOp = (serverID: number, kind: ServerOpKind, body: { plan_id: string; confirm_name: string; ack_unmanaged_vms?: boolean; move_stateless?: boolean }) =>
+export const reqPlanRollingPatch = (serverIDs: number[], flags: ServerOpPlanFlags = {}) =>
+    fetchApi<ServerOpPlans>({ method: "POST", url: "/admin/servers/patch/plan", data: { server_ids: serverIDs, ...planFlagsBody(flags) } });
+
+/** accept_stateful_downtime must match the plan's (409 4116 server_plan_mismatch otherwise). */
+export const reqRunServerOp = (serverID: number, kind: ServerOpKind, body: { plan_id: string; confirm_name: string; ack_unmanaged_vms?: boolean } & ServerOpPlanFlags) =>
     fetchApi<{ operation: ServerOperation; rolling_id?: string }>({ method: "POST", url: `/admin/servers/${serverID}/${kind}`, data: body });
 
 /** confirm_names in plan order. */
-export const reqRunRollingPatch = (body: { rolling_id: string; confirm_names: string[]; ack_unmanaged_vms?: boolean; move_stateless?: boolean }) =>
+export const reqRunRollingPatch = (body: { rolling_id: string; confirm_names: string[]; ack_unmanaged_vms?: boolean } & ServerOpPlanFlags) =>
     fetchApi<{ operation: ServerOperation; rolling_id?: string }>({ method: "POST", url: "/admin/servers/patch", data: body });
 
 /** Newest first, at most 50. */

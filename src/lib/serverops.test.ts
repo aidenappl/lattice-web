@@ -158,7 +158,7 @@ describe("move stateless", () => {
             { stack_id: 3, name: "web", movable: true, will_move: true, move_target: target } as never,
             { stack_id: 4, name: "db-ui", movable: false } as never,
         ] }] });
-        expect(moves).toEqual([{ stackID: 3, name: "web", from: "w1", target, note: null }]);
+        expect(moves).toEqual([{ stackID: 3, name: "web", from: "w1", target, note: null, memory: null }]);
     });
     it("notes the ephemeral volumes a moving stack recreates empty (APL-1376)", () => {
         const note = "moves (ephemeral volumes recreated empty)";

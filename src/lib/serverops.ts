@@ -1,8 +1,9 @@
 // Pure helpers for the patch / rearm UI (APL-931), and the agent update and
 // image build operations that share its pages (APL-1024).
 
-import type { ApiError, PlanStack, ServerOperation, ServerOpKind, ServerOpPlan, ServerOpPlans, ServerOpRefusal, ServerOpStep, TrackedOpKind } from "@/types";
+import type { ApiError, PlanDowntimeItem, PlanMoveTarget, PlanStack, PlanTarget, ServerOperation, ServerOpKind, ServerOpPlan, ServerOpPlans, ServerOpRefusal, ServerOpStep, TrackedOpKind } from "@/types";
 import type { Tone } from "./servers";
+import { formatMB } from "./servers";
 
 export const STEP_LABELS: Record<string, string> = {
     maintenance_on: "Maintenance on",
@@ -141,9 +142,53 @@ export function stackMoveNote(s: Pick<PlanStack, "move_note" | "ephemeral_volume
     return vols.length > 0 ? `${s.move_note}: ${vols.join(", ")}` : s.move_note;
 }
 
+/** "database SNSDB" or the stack's name (APL-1388). */
+export function downtimeName(d: Pick<PlanDowntimeItem, "kind" | "name">): string {
+    return d.kind === "database" ? `database ${d.name}` : d.name;
+}
+
+/** "database SNSDB on worker-1: managed database" */
+export function downtimeText(d: PlanDowntimeItem): string {
+    return `${downtimeName(d)} on ${d.worker}${d.why ? `: ${d.why}` : ""}`;
+}
+
+/** What goes down with each host across a plan set (APL-1388), servers with nothing left out. */
+export function planDowntime(plans: Pick<ServerOpPlans, "plans">): { server: string; items: PlanDowntimeItem[] }[] {
+    return plans.plans.map((e) => ({ server: e.plan.server_name, items: e.plan.downtime ?? [] })).filter((x) => x.items.length > 0);
+}
+
+/**
+ * The plan's downtime item for a stack or database on a worker, when it has one: with
+ * accept_stateful_downtime those go down with the host rather than block.
+ */
+export function downtimeFor(plan: Pick<ServerOpPlan, "downtime">, kind: "stack" | "database", key: { stackID?: number; name?: string; workerID: number }): PlanDowntimeItem | null {
+    return (plan.downtime ?? []).find((d) => d.kind === kind && d.worker_id === key.workerID && (kind === "stack" ? d.stack_id === key.stackID : d.name === key.name)) ?? null;
+}
+
+const MEMORY_SOURCE: Record<string, string> = { limits: "compose limits", stats: "recent usage", default: "default" };
+
+/** "needs ~1.5 GB (compose limits)" for a stack with an estimate (APL-1389), else null. */
+export function stackMemoryText(s: Pick<PlanStack, "memory_estimate_mb" | "memory_estimate_source">): string | null {
+    if (s.memory_estimate_mb == null) return null;
+    const src = s.memory_estimate_source ? ` (${MEMORY_SOURCE[s.memory_estimate_source] ?? s.memory_estimate_source})` : "";
+    return `needs ~${formatMB(s.memory_estimate_mb)}${src}`;
+}
+
+/** A move target's memory: "6.5 GB free, 5.0 GB left" once the plan has assigned to it, "6.5 GB free" from older APIs. */
+export function targetMemoryText(t: Pick<PlanTarget, "free_memory_mb" | "remaining_free_mb">): string | null {
+    const parts = [t.free_memory_mb != null ? `${formatMB(t.free_memory_mb)} free` : null, t.remaining_free_mb != null ? `${formatMB(t.remaining_free_mb)} left` : null].filter(Boolean);
+    return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/** "6.5 GB free − 1.0 GB earlier servers − 2.0 GB this plan = 3.5 GB left" */
+export function moveTargetText(t: PlanMoveTarget): string {
+    const earlier = t.reserved_mb > 0 ? ` − ${formatMB(t.reserved_mb)} earlier servers` : "";
+    return `${formatMB(t.free_memory_mb)} free${earlier} − ${formatMB(t.assigned_mb)} this plan = ${formatMB(t.remaining_free_mb)} left`;
+}
+
 /** A move_stateless plan's stacks that the run moves first, with where to and what starts empty there. */
-export function planMoves(plan: Pick<ServerOpPlan, "workers">): { stackID: number; name: string; from: string; target: PlanStack["move_target"]; note: string | null }[] {
-    return (plan.workers ?? []).flatMap((w) => (w.stacks ?? []).filter((s) => s.will_move).map((s) => ({ stackID: s.stack_id, name: s.name, from: w.name, target: s.move_target ?? null, note: stackMoveNote(s) })));
+export function planMoves(plan: Pick<ServerOpPlan, "workers">): { stackID: number; name: string; from: string; target: PlanStack["move_target"]; note: string | null; memory: string | null }[] {
+    return (plan.workers ?? []).flatMap((w) => (w.stacks ?? []).filter((s) => s.will_move).map((s) => ({ stackID: s.stack_id, name: s.name, from: w.name, target: s.move_target ?? null, note: stackMoveNote(s), memory: stackMemoryText(s) })));
 }
 
 export function formatDuration(s: number): string {
@@ -180,8 +225,9 @@ export function confirmMatches(names: string[], typed: string[]): boolean {
  * run handlers' 409 "the plan expired: plan again" (generic code) is matched.
  */
 export function planExpired(err: Pick<ApiError, "status" | "error_message" | "error_code" | "data">): boolean {
-    if (err.error_code === 4113 || err.error_code === 4108) return true;
-    if ((err.data as { code?: unknown } | undefined)?.code === "plan_expired") return true;
+    if (err.error_code === 4113 || err.error_code === 4108 || err.error_code === 4116) return true;
+    const code = (err.data as { code?: unknown } | undefined)?.code;
+    if (code === "plan_expired" || code === "server_plan_mismatch") return true;
     return err.status === 409 && /plan expired/i.test(err.error_message ?? "");
 }
 
@@ -224,8 +270,13 @@ function planStacks(p: ServerOpPlan): string[] {
         `${s.name} on ${w.name}${s.movable ? "" : " (can't move)"}${s.will_move ? ` (moves to ${s.move_target?.worker_name ?? "?"}${(s.ephemeral_volumes ?? []).length > 0 ? `; recreated empty: ${s.ephemeral_volumes!.join(", ")}` : ""})` : ""}`));
 }
 
+function planDowntimeNames(p: ServerOpPlan): string[] {
+    return (p.downtime ?? []).map((d) => `${downtimeName(d)} on ${d.worker}`);
+}
+
 function onePlanChanges(before: ServerOpPlan, after: ServerOpPlan): string[] {
     const out = [
+        ...setDiff("Goes down with the host", planDowntimeNames(before), planDowntimeNames(after)),
         ...setDiff("Updates", (before.updates ?? []).map((u) => u.title), (after.updates ?? []).map((u) => u.title)),
         ...setDiff("VMs", planVMs(before), planVMs(after)),
         ...setDiff("Stacks", planStacks(before), planStacks(after)),

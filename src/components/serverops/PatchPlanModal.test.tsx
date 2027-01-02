@@ -36,18 +36,18 @@ beforeEach(() => {
   planOne.mockReset();
   runOne.mockReset();
   push.mockReset();
-  planOne.mockImplementation((_id: number, _kind: string, move?: boolean) => Promise.resolve({ success: true, data: plans(!!move) }));
+  planOne.mockImplementation((_id: number, _kind: string, flags?: { move_stateless?: boolean }) => Promise.resolve({ success: true, data: plans(!!flags?.move_stateless) }));
 });
 
 describe("PatchPlanModal move stateless", () => {
   it("re-plans with move_stateless and shows where each stack moves", async () => {
     render(<PatchPlanModal open onClose={() => {}} kind="patch" serverIDs={[1]} />);
     await screen.findByLabelText("Plan for sterling");
-    expect(planOne).toHaveBeenLastCalledWith(1, "patch", false);
+    expect(planOne).toHaveBeenLastCalledWith(1, "patch", {});
     expect(screen.queryByText("moves first")).toBeNull();
 
     fireEvent.click(screen.getByRole("checkbox", { name: /move stateless stacks automatically/i }));
-    await waitFor(() => expect(planOne).toHaveBeenLastCalledWith(1, "patch", true));
+    await waitFor(() => expect(planOne).toHaveBeenLastCalledWith(1, "patch", { move_stateless: true }));
     expect(await screen.findByText("moves first")).toBeInTheDocument();
     expect(screen.getByLabelText("Moves for sterling")).toHaveTextContent("web: w1 → w9");
     expect(screen.getByText("(8.0 GB free)")).toBeInTheDocument();
