@@ -31,11 +31,19 @@ export type PlanStack = {
     /** move_stateless plans: the run moves this stack to move_target before maintenance. */
     will_move?: boolean;
     move_target?: PlanTarget | null;
+    /**
+     * Named volumes recreated empty when the stack moves (APL-1376, lattice-api v1.21.0: monitor
+     * spools, caches); they don't block a move. [] when none; missing from older APIs.
+     */
+    ephemeral_volumes?: string[] | null;
+    /** "moves (ephemeral volumes recreated empty)" when it will move with ephemeral volumes. */
+    move_note?: string;
 };
 
 export type PlanWorker = { worker_id: number; name: string; connected: boolean; vm_id?: number; stacks: PlanStack[] | null; databases: string[] | null };
 
-export type PlanVM = { vm_id: number; name: string; status: string; state: string; running: boolean; worker_id: number | null };
+/** origin (APL-1369): created or adopted; both go down and come back the same way. */
+export type PlanVM = { vm_id: number; name: string; status: string; state: string; running: boolean; worker_id: number | null; origin?: string };
 
 export type PlanUnmanagedVM = { hv_id: string; name: string; state: string; running: boolean };
 
@@ -53,6 +61,8 @@ export type ServerOpPlan = {
     licence?: PlanLicence | null;
     managed_vms: PlanVM[] | null;
     workers: PlanWorker[] | null;
+    /** Adopted VMs with no worker (APL-1369): what they run goes down unmanaged. Their workers, when bound, are in workers. */
+    going_down_vms?: string[] | null;
     unmanaged_vms: PlanUnmanagedVM[] | null;
     requires_unmanaged_ack: boolean;
     blockers: string[] | null;

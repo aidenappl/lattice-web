@@ -64,3 +64,51 @@ describe("PatchPlanModal move stateless", () => {
     expect(runOne).toHaveBeenCalledWith(1, "patch", { plan_id: "p2", confirm_name: "sterling", ack_unmanaged_vms: false, move_stateless: true });
   });
 });
+
+describe("PatchPlanModal adopted VMs (APL-1369)", () => {
+  it("lists adopted VMs going down: the worker's VM tagged adopted, one without a worker named on its own", async () => {
+    planOne.mockImplementation(() => {
+      const p = plans(false);
+      const plan = p.plans[0].plan;
+      plan.workers = [{ ...plan.workers![0], vm_id: 21 }];
+      plan.managed_vms = [
+        { vm_id: 21, name: "APLB Worker 1", status: "online", state: "Running", running: true, worker_id: 1, origin: "adopted" },
+        { vm_id: 22, name: "Authority", status: "online", state: "Running", running: true, worker_id: null, origin: "adopted" },
+        { vm_id: 23, name: "lattice-vm-23", status: "stopped", state: "Off", running: false, worker_id: null, origin: "created" },
+      ];
+      plan.going_down_vms = ["Authority"];
+      return Promise.resolve({ success: true, data: p });
+    });
+    render(<PatchPlanModal open onClose={() => {}} kind="patch" serverIDs={[1]} />);
+    const section = await screen.findByLabelText("Plan for sterling");
+    expect(screen.getByRole("link", { name: "· adopted VM #21" })).toHaveAttribute("href", "/vms/21");
+    const authority = screen.getByRole("link", { name: "Authority" }).closest("li")!;
+    expect(authority).toHaveTextContent("· adopted");
+    expect(authority).toHaveTextContent("no worker: what it runs goes down unmanaged");
+    const created = screen.getByRole("link", { name: "lattice-vm-23" }).closest("li")!;
+    expect(created).not.toHaveTextContent("adopted");
+    expect(section).toHaveTextContent("web");
+  });
+});
+
+describe("PatchPlanModal ephemeral volumes (APL-1376)", () => {
+  it("shows the move note with the volumes recreated empty, and the API's specific blockers verbatim", async () => {
+    planOne.mockImplementation(() => {
+      const p = plans(true);
+      const w = p.plans[0].plan.workers![0];
+      w.stacks = [
+        { ...(w.stacks![0] as object), name: "monitor", stack_id: 3, ephemeral_volumes: ["spool", "cache"], move_note: "moves (ephemeral volumes recreated empty)" } as never,
+        { stack_id: 4, name: "files", movable: false, will_move: false, targets: [], ephemeral_volumes: ["tmp"],
+          reasons: ["named volumes: data", "service app bind-mounts /srv/files (bind mounts never move)"] } as never,
+      ];
+      return Promise.resolve({ success: true, data: p });
+    });
+    render(<PatchPlanModal open onClose={() => {}} kind="patch" serverIDs={[1]} />);
+    await screen.findByLabelText("Plan for sterling");
+    expect(screen.getAllByText("· moves (ephemeral volumes recreated empty): spool, cache")).toHaveLength(2);
+    expect(screen.getByLabelText("Moves for sterling")).toHaveTextContent("monitor: w1 → w9 · moves (ephemeral volumes recreated empty): spool, cache");
+    const files = screen.getByRole("link", { name: "files" }).closest("li")!;
+    expect(files).toHaveTextContent("named volumes: data; service app bind-mounts /srv/files (bind mounts never move)");
+    expect(files).toHaveTextContent("ephemeral (recreated empty on a move): tmp");
+  });
+});

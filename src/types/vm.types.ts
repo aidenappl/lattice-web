@@ -52,9 +52,35 @@ export type VM = {
      */
     token_rotation?: VMTokenRotation | null;
     token_rotated_at?: string | null;
+    /**
+     * created (Lattice built it) or adopted (an existing Hyper-V VM brought
+     * under management, APL-1369): adopted VMs are never resized, retried or
+     * destroyed (4115 vm_adopted), only started, stopped and released.
+     * Missing from APIs before v1.20.0: treat as created.
+     */
+    origin?: VMOrigin | string;
+    /** Why a destroyed VM is gone: "released" or "adopt failed" for adopted ones. */
+    destroy_reason?: string | null;
     updated_at: string;
     created_at: string;
 };
+
+export type VMOrigin = "created" | "adopted";
+
+/** POST /admin/servers/{id}/vms/{hv_id}/adopt (session admin). */
+export type VMAdoptRequest = { worker_id?: number; reason: string };
+
+/**
+ * How adopt chose the worker: explicit (worker_id sent), ip (a guest IP is
+ * exactly one free worker's ip_address), name (the normalised VM name is
+ * one free worker's name or hostname label), none or ambiguous.
+ */
+export type AdoptMatchBy = "explicit" | "ip" | "name" | "none" | "ambiguous";
+
+export type AdoptWorkerMatch = { worker_id: number | null; by: AdoptMatchBy | string; candidates?: number[] };
+
+/** Adopt's answer: 201 with done true once the host answered, 202 with done false while it hasn't. */
+export type VMAdoptResult = { vm: VM; worker_match: AdoptWorkerMatch; done: boolean; revived: boolean };
 
 export type VMFit = "fits" | "fits_overcommit" | "no_fit";
 

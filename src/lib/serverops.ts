@@ -130,9 +130,20 @@ export function opTimeline(op: Pick<ServerOperation, "kind" | "steps" | "status"
     });
 }
 
-/** A move_stateless plan's stacks that the run moves first, with where to. */
-export function planMoves(plan: Pick<ServerOpPlan, "workers">): { stackID: number; name: string; from: string; target: PlanStack["move_target"] }[] {
-    return (plan.workers ?? []).flatMap((w) => (w.stacks ?? []).filter((s) => s.will_move).map((s) => ({ stackID: s.stack_id, name: s.name, from: w.name, target: s.move_target ?? null })));
+/**
+ * A moving stack's note with its ephemeral volumes (APL-1376): "moves
+ * (ephemeral volumes recreated empty): spool, cache", or null when it moves
+ * with its data intact (or the API predates the note).
+ */
+export function stackMoveNote(s: Pick<PlanStack, "move_note" | "ephemeral_volumes">): string | null {
+    if (!s.move_note) return null;
+    const vols = s.ephemeral_volumes ?? [];
+    return vols.length > 0 ? `${s.move_note}: ${vols.join(", ")}` : s.move_note;
+}
+
+/** A move_stateless plan's stacks that the run moves first, with where to and what starts empty there. */
+export function planMoves(plan: Pick<ServerOpPlan, "workers">): { stackID: number; name: string; from: string; target: PlanStack["move_target"]; note: string | null }[] {
+    return (plan.workers ?? []).flatMap((w) => (w.stacks ?? []).filter((s) => s.will_move).map((s) => ({ stackID: s.stack_id, name: s.name, from: w.name, target: s.move_target ?? null, note: stackMoveNote(s) })));
 }
 
 export function formatDuration(s: number): string {
@@ -199,13 +210,18 @@ function setDiff(label: string, before: string[], after: string[]): string[] {
     return out;
 }
 
+/** The plan's adopted VMs by id (APL-1369): they go down like created ones, and their workers drain the same way. */
+export function adoptedPlanVMs(plan: Pick<ServerOpPlan, "managed_vms">): Set<number> {
+    return new Set((plan.managed_vms ?? []).filter((v) => v.origin === "adopted").map((v) => v.vm_id));
+}
+
 function planVMs(p: ServerOpPlan): string[] {
     return [...(p.managed_vms ?? []).map((v) => v.name), ...(p.unmanaged_vms ?? []).map((v) => `${v.name} (unmanaged)`)];
 }
 
 function planStacks(p: ServerOpPlan): string[] {
     return (p.workers ?? []).flatMap((w) => (w.stacks ?? []).map((s) =>
-        `${s.name} on ${w.name}${s.movable ? "" : " (can't move)"}${s.will_move ? ` (moves to ${s.move_target?.worker_name ?? "?"})` : ""}`));
+        `${s.name} on ${w.name}${s.movable ? "" : " (can't move)"}${s.will_move ? ` (moves to ${s.move_target?.worker_name ?? "?"}${(s.ephemeral_volumes ?? []).length > 0 ? `; recreated empty: ${s.ephemeral_volumes!.join(", ")}` : ""})` : ""}`));
 }
 
 function onePlanChanges(before: ServerOpPlan, after: ServerOpPlan): string[] {

@@ -188,6 +188,14 @@ export type ServerVM = {
     assigned_mb: number;
     lattice_vm_id: number | null;
     managed: boolean;
+    /**
+     * Guest addresses (IPv4/IPv6, no fe80::) and adapter MACs
+     * (aa:bb:cc:dd:ee:ff) as the host last reported them (APL-1369): null
+     * when its agent predates lattice-host v0.0.18, [] when the VM reports
+     * none (off, no integration services).
+     */
+    ips?: string[] | null;
+    macs?: string[] | null;
     observed_at: string;
 };
 

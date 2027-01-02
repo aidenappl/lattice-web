@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ServerImage } from "@/types";
 import {
-    agentUpdateTarget, buildProgress, formatAgeDays, hostOpBlocked, hostOpErrorText, imageRows, shortSha, tokenRotationView, validRunnerRef,
-} from "./hostops";
+    agentUpdateTarget, buildProgress, formatAgeDays, hostOpBlocked, hostOpErrorText, imageRows, shortSha, tokenRotationView, validRunnerRef, adoptErrorText } from "./hostops";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");
 const daysAgo = (d: number) => new Date(NOW - d * 86_400_000).toISOString();
@@ -87,5 +86,30 @@ describe("tokenRotationView", () => {
     it("is nothing before the runner joined", () => {
         expect(tokenRotationView({ token_rotation: null })).toBeNull();
         expect(tokenRotationView({})).toBeNull();
+    });
+});
+
+describe("adoptErrorText (APL-1369)", () => {
+    const e = (error_code: number, data: unknown, error_message = "api said") => ({ error_code, error_message, data });
+    it("words 4115 vm_adopted per op", () => {
+        expect(adoptErrorText(e(4115, { code: "vm_adopted", vm_id: 1, op: "resize" }))).toBe("Lattice didn't build this VM, so it can't be resized: release it to stop managing it.");
+        expect(adoptErrorText(e(1000, { code: "vm_adopted", op: "retry" }))).toContain("can't be retried");
+        expect(adoptErrorText(e(4115, { op: "weird" }))).toContain("can't be changed that way");
+    });
+    it("words the host's refusals", () => {
+        expect(adoptErrorText(e(1000, { host_error: "vm_already_adopted", other_lattice_vm_id: 7 })))
+            .toBe("The host says the VM already carries another Lattice marker (lattice-vm:7): release that VM record first.");
+        expect(adoptErrorText(e(1000, { host_error: "vm_already_adopted" }))).toBe("The host says the VM already carries another Lattice marker: release that VM record first.");
+        expect(adoptErrorText(e(1000, { host_error: "vm_not_found" }))).toContain("no longer has this VM");
+        expect(adoptErrorText(e(1000, { host_error: "vm_busy" }))).toContain("busy");
+    });
+    it("words the API's own 409s and 4031", () => {
+        expect(adoptErrorText(e(1000, { lattice_vm_id: 3 }))).toBe("The VM already carries a Lattice marker (lattice-vm:3).");
+        expect(adoptErrorText(e(1000, { mac: "00:15:5d:00:00:01" }))).toBe("Another Lattice VM already has this VM's MAC (00:15:5d:00:00:01).");
+        expect(adoptErrorText(e(4031, null))).toBe("Adopting and releasing need an admin signed in through the browser.");
+    });
+    it("keeps the API's message otherwise", () => {
+        expect(adoptErrorText(e(1000, { vm_id: 4 }, "lattice already manages this vm"))).toBe("lattice already manages this vm");
+        expect(adoptErrorText(e(1000, undefined, ""))).toBe("The request failed.");
     });
 });

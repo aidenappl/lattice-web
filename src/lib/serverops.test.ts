@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerOpPlan } from "@/types";
-import { confirmMatches, diffPlans, formatCountdown, formatDuration, isTrackedKind, maintenanceLeftOn, msUntilExpiry, opKindLabel, opPriority, opSteps, opTimeline, planExpired, planMoves, runRefusals, stuckItems } from "./serverops";
+import { confirmMatches, diffPlans, formatCountdown, formatDuration, isTrackedKind, maintenanceLeftOn, msUntilExpiry, opKindLabel, opPriority, opSteps, opTimeline, planExpired, planMoves, runRefusals, stackMoveNote, stuckItems, adoptedPlanVMs } from "./serverops";
 
 describe("opTimeline", () => {
     it("swaps the work step by kind", () => {
@@ -158,7 +158,18 @@ describe("move stateless", () => {
             { stack_id: 3, name: "web", movable: true, will_move: true, move_target: target } as never,
             { stack_id: 4, name: "db-ui", movable: false } as never,
         ] }] });
-        expect(moves).toEqual([{ stackID: 3, name: "web", from: "w1", target }]);
+        expect(moves).toEqual([{ stackID: 3, name: "web", from: "w1", target, note: null }]);
+    });
+    it("notes the ephemeral volumes a moving stack recreates empty (APL-1376)", () => {
+        const note = "moves (ephemeral volumes recreated empty)";
+        expect(stackMoveNote({ move_note: note, ephemeral_volumes: ["spool", "cache"] })).toBe("moves (ephemeral volumes recreated empty): spool, cache");
+        expect(stackMoveNote({ move_note: note, ephemeral_volumes: [] })).toBe(note);
+        expect(stackMoveNote({ ephemeral_volumes: ["spool"] })).toBeNull();
+        expect(stackMoveNote({})).toBeNull();
+        const moves = planMoves({ workers: [{ worker_id: 1, name: "w1", connected: true, databases: [], stacks: [
+            { stack_id: 3, name: "monitor", movable: true, will_move: true, move_target: null, move_note: note, ephemeral_volumes: ["spool"] } as never,
+        ] }] });
+        expect(moves[0].note).toBe("moves (ephemeral volumes recreated empty): spool");
     });
     it("diffPlans shows a stack's move target", () => {
         const base = { kind: "patch" as const, server_id: 1, server_name: "s", updates: [], reboot_required: false, managed_vms: [], unmanaged_vms: [],
@@ -168,5 +179,20 @@ describe("move stateless", () => {
         const e = (p: ServerOpPlan) => ({ plan_id: "x", operation_id: 1, server_id: 1, expires_at: "", plan: p });
         expect(diffPlans({ plans: [e({ ...base, workers: w(false) })] }, { plans: [e({ ...base, workers: w(true) })] })[0].changes)
             .toEqual(["Stacks added: web on w1 (moves to w9)", "Stacks gone: web on w1"]);
+        const eph = [{ ...w(true)[0], stacks: [{ ...(w(true)[0].stacks[0] as object), ephemeral_volumes: ["spool"] } as never] }];
+        expect(diffPlans({ plans: [e({ ...base, workers: w(true) })] }, { plans: [e({ ...base, workers: eph })] })[0].changes)
+            .toEqual(["Stacks added: web on w1 (moves to w9; recreated empty: spool)", "Stacks gone: web on w1 (moves to w9)"]);
+    });
+});
+
+describe("adoptedPlanVMs (APL-1369)", () => {
+    it("is the adopted managed VMs' ids; a missing origin is created", () => {
+        const vms = [
+            { vm_id: 1, name: "a", status: "online", state: "Running", running: true, worker_id: 3, origin: "adopted" },
+            { vm_id: 2, name: "b", status: "online", state: "Running", running: true, worker_id: 4, origin: "created" },
+            { vm_id: 5, name: "c", status: "stopped", state: "Off", running: false, worker_id: null },
+        ];
+        expect([...adoptedPlanVMs({ managed_vms: vms })]).toEqual([1]);
+        expect(adoptedPlanVMs({ managed_vms: null }).size).toBe(0);
     });
 });
