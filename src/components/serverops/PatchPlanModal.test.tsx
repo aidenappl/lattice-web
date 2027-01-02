@@ -184,6 +184,22 @@ describe("PatchPlanModal accept downtime (APL-1388)", () => {
     expect(runOne.mock.calls[0][2]).not.toHaveProperty("accept_stateful_downtime");
   });
 
+  it("stays on screen and ticked while the plan with the flag loads", async () => {
+    let resolve: (v: unknown) => void = () => {};
+    render(<PatchPlanModal open onClose={() => {}} kind="patch" serverIDs={[1]} />);
+    await screen.findByLabelText("Plan for sterling");
+    planOne.mockImplementation(() => new Promise((r) => { resolve = r; }));
+    fireEvent.click(acceptBox()!);
+    await waitFor(() => expect(planOne).toHaveBeenLastCalledWith(1, "patch", { accept_stateful_downtime: true }));
+    expect(screen.getByText("Planning…")).toBeInTheDocument();
+    expect(acceptBox()!.checked).toBe(true);
+    fireEvent.click(acceptBox()!);
+    await waitFor(() => expect(planOne).toHaveBeenLastCalledWith(1, "patch", {}));
+    resolve({ success: true, data: downtimePlans() });
+    await screen.findByLabelText("Plan for sterling");
+    expect(acceptBox()!.checked).toBe(false);
+  });
+
   it("resets when the move toggle re-plans", async () => {
     render(<PatchPlanModal open onClose={() => {}} kind="patch" serverIDs={[1]} />);
     await screen.findByLabelText("Plan for sterling");

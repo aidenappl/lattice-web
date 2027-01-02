@@ -18,8 +18,9 @@
 // .../agent/update and .../images/build start a running operation (an
 // update mid-verify, a build with progress) and answer it; a second one
 // on the same server answers 409 busy. HOSTOPS_WRITABLE=1 lets sterling
-// build images too. Patch plans honour move_stateless
-// (web-preview moves to bare-metal-2; queue and orders-pg still block).
+// build images too. Patch plans honour move_stateless and accept_stateful_downtime
+// (web-preview, ~768 MB, moves to bare-metal-2; queue and orders-pg block
+// unless accepted, then go down with the host).
 //
 // Nothing here is real: names, ids and numbers are made up.
 import http from "node:http";
@@ -248,12 +249,17 @@ function vmRoute(method, path, body) {
 }
 
 // ---- Server operations (APL-931) ----
-const opPlan = (id, kind, rolling, move = false) => {
+const opPlan = (id, kind, rolling, move = false, accept = false) => {
   const s = servers.find((x) => x.id === id);
   const one = id === 1;
   const bare = { worker_id: 2, worker_name: "bare-metal-2", server_id: null, free_memory_mb: 12288 };
+  // APL-1388 / APL-1389: what stays goes down with the host when accepted; stacks carry a memory estimate.
+  const downtime = one ? [
+    { kind: "stack", name: "queue", stack_id: 22, worker_id: 5, worker: "lattice-vm-13", why: "named volume queue-data" },
+    { kind: "database", name: "orders-pg", worker_id: 5, worker: "lattice-vm-13", why: "managed database" },
+  ] : [];
   return {
-    kind, ...(move ? { move_stateless: true } : {}), server_id: id, server_name: s.name,
+    kind, ...(move ? { move_stateless: true } : {}), accept_stateful_downtime: accept, server_id: id, server_name: s.name,
     updates: kind === "patch" && one ? [
       { id: "u1", title: "2026-12 Cumulative Update for Microsoft server operating system version 21H2 for x64-based Systems (KB5048654)", classification: "Security Updates", severity: "Critical", size_bytes: 412e6, reboot_required: true },
       { id: "u2", title: "2026-12 Cumulative Update for .NET Framework 3.5, 4.8 and 4.8.1 (KB5048702)", classification: "Security Updates", severity: "Important", size_bytes: 88e6, reboot_required: false },
@@ -261,13 +267,15 @@ const opPlan = (id, kind, rolling, move = false) => {
     reboot_required: one, licence: kind === "rearm" ? { name: "Windows(R), ServerDatacenterEval edition", status: "licensed", eval: true, expires_at: iso(-12 * D), rearms_remaining: 5 } : null,
     managed_vms: one ? [{ vm_id: 12, name: "lattice-vm-12", status: "online", state: "Running", running: true, worker_id: 4 }, { vm_id: 13, name: "lattice-vm-13", status: "online", state: "Running", running: true, worker_id: 5 }] : [{ vm_id: 14, name: "lattice-vm-14", status: "online", state: "Running", running: true, worker_id: 6 }],
     workers: one ? [
-      { worker_id: 4, name: "lattice-vm-12", connected: true, vm_id: 12, stacks: [{ stack_id: 21, name: "web-preview", worker_id: 4, movable: true, targets: [{ worker_id: 6, worker_name: "lattice-vm-14", server_id: 2, in_rolling_set: rolling, free_memory_mb: 3072 }, bare], only_targets_in_rolling_set: false, ...(move ? { will_move: true, move_target: bare } : {}) }], databases: [] },
-      { worker_id: 5, name: "lattice-vm-13", connected: true, vm_id: 13, stacks: [{ stack_id: 22, name: "queue", worker_id: 5, movable: false, reasons: ["named volume queue-data"], targets: [] }], databases: ["orders-pg"] },
+      { worker_id: 4, name: "lattice-vm-12", connected: true, vm_id: 12, stacks: [{ stack_id: 21, name: "web-preview", worker_id: 4, movable: true, memory_estimate_mb: 768, memory_estimate_source: "limits", targets: [{ worker_id: 6, worker_name: "lattice-vm-14", server_id: 2, in_rolling_set: rolling, free_memory_mb: 3072 }, bare], only_targets_in_rolling_set: false, ...(move ? { will_move: true, move_target: { ...bare, remaining_free_mb: 12288 - 768 } } : {}) }], databases: [] },
+      { worker_id: 5, name: "lattice-vm-13", connected: true, vm_id: 13, stacks: [{ stack_id: 22, name: "queue", worker_id: 5, movable: false, memory_estimate_mb: 512, memory_estimate_source: "default", reasons: ["named volume queue-data"], targets: [] }], databases: ["orders-pg"] },
     ] : [{ worker_id: 6, name: "lattice-vm-14", connected: true, vm_id: 14, stacks: [], databases: [] }],
     unmanaged_vms: one ? [{ hv_id: vms[1][2].hv_id, name: "APLB Authority", state: "Running", running: true }, { hv_id: vms[1][3].hv_id, name: "build-scratch", state: "Off", running: false }] : [],
     requires_unmanaged_ack: one,
-    blockers: one ? [...(move ? [] : ["stack web-preview is still on lattice-vm-12"]), "stack queue is still on lattice-vm-13", "database orders-pg is still on lattice-vm-13"] : [],
-    ready: !one,
+    ...(move && one ? { move_targets: [{ worker_id: 2, worker_name: "bare-metal-2", server_id: null, free_memory_mb: 12288, reserved_mb: 0, assigned_mb: 768, remaining_free_mb: 12288 - 768, stacks: ["web-preview"] }] } : {}),
+    downtime, requires_downtime_ack: downtime.length > 0,
+    blockers: one ? [...(move ? [] : ["stack web-preview is still on lattice-vm-12"]), ...(accept ? [] : ["stack queue is still on lattice-vm-13", "database orders-pg is still on lattice-vm-13"])] : [],
+    ready: !one || (move && accept),
     estimated_downtime: { vm_shutdown_s: 120, install_s: kind === "rearm" ? 30 : 1500, reboot_s: 300, vm_start_s: 180, total_s: kind === "rearm" ? 630 : 2100 },
   };
 };
@@ -277,10 +285,10 @@ let planGen = 0;
 const withGen = (p, gen) => (p.kind !== "patch" || gen < 2 ? p : {
   ...p, updates: [...(p.updates ?? []), ...Array.from({ length: gen - 1 }, (_, i) => ({ id: `g${i}`, title: `2026-12 Security Update for Windows Defender (KB50600${10 + i})`, classification: "Definition Updates", severity: null, size_bytes: 2e6, reboot_required: false }))],
 });
-const planEntries = (ids, kind, move = false) => {
+const planEntries = (ids, kind, move = false, accept = false) => {
   planGen++;
   const exp = Date.now() + PLAN_TTL_MS;
-  const out = { kind, ...(move ? { move_stateless: true } : {}), plans: ids.map((id, i) => ({ plan_id: `plan-${kind}-${id}-g${planGen}`, operation_id: 100 + i, server_id: id, expires_at: new Date(exp).toISOString(), plan: withGen(opPlan(id, kind, ids.length > 1, move), planGen) })), ...(ids.length > 1 ? { rolling_id: `roll-g${planGen}` } : {}) };
+  const out = { kind, ...(move ? { move_stateless: true } : {}), ...(accept ? { accept_stateful_downtime: true } : {}), plans: ids.map((id, i) => ({ plan_id: `plan-${kind}-${id}-g${planGen}`, operation_id: 100 + i, server_id: id, expires_at: new Date(exp).toISOString(), plan: withGen(opPlan(id, kind, ids.length > 1, move, accept), planGen) })), ...(ids.length > 1 ? { rolling_id: `roll-g${planGen}` } : {}) };
   for (const e of out.plans) planExpiry.set(e.plan_id, exp);
   if (out.rolling_id) planExpiry.set(out.rolling_id, exp);
   return out;
@@ -338,13 +346,13 @@ function opsRoute(method, path, body) {
   if (path === "/admin/servers/operations") return ops;
   let m = path.match(/^\/admin\/servers\/operations\/(\d+)$/);
   if (m) return ops.find((o) => o.id === Number(m[1]));
-  if (path === "/admin/servers/patch/plan") return planEntries(body?.server_ids ?? [], "patch", !!body?.move_stateless);
+  if (path === "/admin/servers/patch/plan") return planEntries(body?.server_ids ?? [], "patch", !!body?.move_stateless, !!body?.accept_stateful_downtime);
   if (path === "/admin/servers/patch") {
     if (isExpired(body?.rolling_id)) return expired409;
     return body?.confirm_names?.length ? refusal409([1, 2]) : null;
   }
   m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)\/plan$/);
-  if (m) return planEntries([Number(m[1])], m[2], !!body?.move_stateless);
+  if (m) return planEntries([Number(m[1])], m[2], !!body?.move_stateless, !!body?.accept_stateful_downtime);
   m = path.match(/^\/admin\/servers\/(\d+)\/(agent\/update|images\/build)$/);
   if (m && method === "POST") return trackedStart(Number(m[1]), m[2] === "agent/update" ? "agent_update" : "image_build", body);
   m = path.match(/^\/admin\/servers\/(\d+)\/(patch|rearm)$/);

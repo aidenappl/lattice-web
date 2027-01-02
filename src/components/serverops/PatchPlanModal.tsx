@@ -303,7 +303,6 @@ export function PatchPlanModal({ open, onClose, kind, serverIDs }: { open: boole
     setReplanning(true);
     if (acceptDowntime) {
       refreshFrom.current = old;
-      setTyped(old.plans.map(() => ""));
       setAck(false);
       setRefusals(null);
       setAcceptDowntime(false);
