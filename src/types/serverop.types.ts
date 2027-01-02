@@ -17,8 +17,37 @@ export type ServerOpStatus =
 
 export type PlanUpdate = { id: string; title: string; classification: string; severity: string | null; size_bytes: number; reboot_required: boolean };
 
-/** free_memory_mb: the worker's latest metrics, omitted when it reported none (move_stateless). */
-export type PlanTarget = { worker_id: number; worker_name: string; server_id: number | null; in_rolling_set?: boolean; free_memory_mb?: number };
+/**
+ * free_memory_mb: the worker's latest metrics, omitted when it reported none (move_stateless).
+ * remaining_free_mb (move_target only, APL-1389): what it has left after this stack and the ones
+ * the plan assigned to it before (largest first).
+ */
+export type PlanTarget = { worker_id: number; worker_name: string; server_id: number | null; in_rolling_set?: boolean; free_memory_mb?: number; remaining_free_mb?: number };
+
+/** Where a stack's memory estimate comes from (APL-1389): compose limits, recent container usage, or the 512 MB default. */
+export type MemoryEstimateSource = "limits" | "stats" | "default";
+
+/**
+ * A move_stateless plan's target and what it takes (APL-1389): reserved_mb by earlier servers of
+ * the same rolling plan, assigned_mb by this plan; remaining_free_mb is what is left.
+ */
+export type PlanMoveTarget = {
+    worker_id: number;
+    worker_name: string;
+    server_id: number | null;
+    /** null when the worker reports no free memory (then nothing is placed there). */
+    free_memory_mb: number | null;
+    reserved_mb: number;
+    assigned_mb: number;
+    remaining_free_mb: number | null;
+    stacks: string[] | null;
+};
+
+/**
+ * Something that stays on the server and goes down with it (APL-1388): a stack that won't move or a
+ * managed database. Without accept_stateful_downtime each one also blocks the plan.
+ */
+export type PlanDowntimeItem = { kind: "stack" | "database" | string; name: string; stack_id?: number; worker_id: number; worker: string; why: string };
 
 export type PlanStack = {
     stack_id: number;
@@ -38,6 +67,9 @@ export type PlanStack = {
     ephemeral_volumes?: string[] | null;
     /** "moves (ephemeral volumes recreated empty)" when it will move with ephemeral volumes. */
     move_note?: string;
+    /** The stack's memory need in MB (APL-1389, move_stateless placement) and where it comes from. */
+    memory_estimate_mb?: number;
+    memory_estimate_source?: MemoryEstimateSource | string;
 };
 
 export type PlanWorker = { worker_id: number; name: string; connected: boolean; vm_id?: number; stacks: PlanStack[] | null; databases: string[] | null };
@@ -65,6 +97,13 @@ export type ServerOpPlan = {
     going_down_vms?: string[] | null;
     unmanaged_vms: PlanUnmanagedVM[] | null;
     requires_unmanaged_ack: boolean;
+    /** APL-1389: each move target with what earlier servers and this plan take from it. */
+    move_targets?: PlanMoveTarget[] | null;
+    /** APL-1388: planned with accept_stateful_downtime, so downtime[] items don't block. */
+    accept_stateful_downtime?: boolean;
+    /** True when downtime[] isn't empty, whatever the flag. */
+    requires_downtime_ack?: boolean;
+    downtime?: PlanDowntimeItem[] | null;
     blockers: string[] | null;
     ready: boolean;
     estimated_downtime: PlanEstimate;
@@ -73,7 +112,10 @@ export type ServerOpPlan = {
 export type ServerOpPlanEntry = { plan_id: string; operation_id: number; server_id: number; expires_at: string; plan: ServerOpPlan };
 
 /** POST …/patch/plan, …/rearm/plan, /servers/patch/plan (rolling: rolling_id set, plans in run order). */
-export type ServerOpPlans = { kind: ServerOpKind; plans: ServerOpPlanEntry[]; rolling_id?: string; move_stateless?: boolean };
+export type ServerOpPlans = { kind: ServerOpKind; plans: ServerOpPlanEntry[]; rolling_id?: string; move_stateless?: boolean; accept_stateful_downtime?: boolean };
+
+/** Plan options, sent only when true; a run must send the same accept_stateful_downtime (else 4116). */
+export type ServerOpPlanFlags = { move_stateless?: boolean; accept_stateful_downtime?: boolean };
 
 /** An agent update's or image build's plan: what was asked. */
 export type TrackedOpPlan = { version?: string; from_version?: string | null; allow_downgrade?: boolean; image?: string; runner_ref?: string };
@@ -98,6 +140,8 @@ export type ServerOperation = {
     ack_unmanaged_vms: boolean;
     /** The run moves stateless stacks first (move_stacks step). */
     move_stateless?: boolean;
+    /** Planned with accept_stateful_downtime (APL-1388): a run must send the same value. */
+    accept_stateful_downtime?: boolean;
     created_by_user_id: number | null;
     expires_at: string;
     started_at: string | null;
@@ -114,4 +158,7 @@ export type ServerOpRefusal = {
     requires_unmanaged_ack: boolean;
     unmanaged_vms: PlanUnmanagedVM[] | null;
     workers: PlanWorker[] | null;
+    /** APL-1388: what would go down now; a run refuses anything not in its plan's downtime[]. */
+    requires_downtime_ack?: boolean;
+    downtime?: PlanDowntimeItem[] | null;
 };
