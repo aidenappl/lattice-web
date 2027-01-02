@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerOpPlan } from "@/types";
-import { confirmMatches, diffPlans, formatCountdown, formatDuration, isTrackedKind, maintenanceLeftOn, msUntilExpiry, opKindLabel, opPriority, opSteps, opTimeline, planExpired, planMoves, runRefusals, stackMoveNote, stuckItems, adoptedPlanVMs } from "./serverops";
+import { confirmMatches, diffPlans, formatCountdown, formatDuration, isTrackedKind, maintenanceLeftOn, msUntilExpiry, opKindLabel, opPriority, opSteps, opTimeline, planExpired, planMoves, runRefusals, stackMoveNote, stuckItems, adoptedPlanVMs, downtimeFor, downtimeName, downtimeText, moveTargetText, planDowntime, stackMemoryText, targetMemoryText } from "./serverops";
 
 describe("opTimeline", () => {
     it("swaps the work step by kind", () => {
@@ -194,5 +194,70 @@ describe("adoptedPlanVMs (APL-1369)", () => {
         ];
         expect([...adoptedPlanVMs({ managed_vms: vms })]).toEqual([1]);
         expect(adoptedPlanVMs({ managed_vms: null }).size).toBe(0);
+    });
+});
+
+describe("accept-downtime helpers (APL-1388)", () => {
+    const files = { kind: "stack", name: "files", stack_id: 5, worker_id: 1, worker: "w1", why: "named volumes: data" };
+    const db = { kind: "database", name: "SNSDB", worker_id: 1, worker: "worker-1", why: "managed database" };
+    it("names and describes downtime items", () => {
+        expect(downtimeName(files)).toBe("files");
+        expect(downtimeName(db)).toBe("database SNSDB");
+        expect(downtimeText(db)).toBe("database SNSDB on worker-1: managed database");
+        expect(downtimeText({ ...files, why: "" })).toBe("files on w1");
+    });
+    it("lists downtime per server, skipping servers with none", () => {
+        const e = (id: number, name: string, downtime: unknown) => ({ plan_id: `p${id}`, operation_id: id, server_id: id, expires_at: "", plan: { server_name: name, downtime } as never });
+        expect(planDowntime({ plans: [e(1, "sterling", [files, db]), e(2, "waterfall", []), e(3, "old", undefined)] })).toEqual([{ server: "sterling", items: [files, db] }]);
+    });
+    it("finds a stack's item by stack id and worker, a database's by name and worker", () => {
+        const plan = { downtime: [files, db] };
+        expect(downtimeFor(plan, "stack", { stackID: 5, workerID: 1 })).toBe(files);
+        expect(downtimeFor(plan, "stack", { stackID: 6, workerID: 1 })).toBeNull();
+        expect(downtimeFor(plan, "stack", { stackID: 5, workerID: 2 })).toBeNull();
+        expect(downtimeFor(plan, "database", { name: "SNSDB", workerID: 1 })).toBe(db);
+        expect(downtimeFor(plan, "database", { name: "SNSDB", workerID: 3 })).toBeNull();
+        expect(downtimeFor(plan, "database", { name: "files", workerID: 1 })).toBeNull();
+        expect(downtimeFor({}, "database", { name: "SNSDB", workerID: 1 })).toBeNull();
+    });
+    it("re-plans on 4116 server_plan_mismatch like an expired plan", () => {
+        expect(planExpired({ status: 409, error_code: 4116, error_message: "x" } as never)).toBe(true);
+        expect(planExpired({ status: 409, error_code: 1000, error_message: "x", data: { code: "server_plan_mismatch" } } as never)).toBe(true);
+        expect(planExpired({ status: 409, error_code: 4115, error_message: "x" } as never)).toBe(false);
+    });
+    it("diffPlans shows what newly goes down with the host", () => {
+        const base = { kind: "patch" as const, server_id: 1, server_name: "s", updates: [], reboot_required: false, managed_vms: [], unmanaged_vms: [], workers: [],
+            requires_unmanaged_ack: false, blockers: [], ready: true, estimated_downtime: { total_s: 1 } as never };
+        const e = (p: ServerOpPlan) => ({ plan_id: "x", operation_id: 1, server_id: 1, expires_at: "", plan: p });
+        expect(diffPlans({ plans: [e({ ...base, downtime: [files] })] }, { plans: [e({ ...base, downtime: [db] })] })[0].changes)
+            .toEqual(["Goes down with the host added: database SNSDB on worker-1", "Goes down with the host gone: files on w1"]);
+    });
+});
+
+describe("memory estimates and targets (APL-1389)", () => {
+    it("describes a stack's estimate and where it comes from", () => {
+        expect(stackMemoryText({ memory_estimate_mb: 1536, memory_estimate_source: "limits" })).toBe("needs ~1.5 GB (compose limits)");
+        expect(stackMemoryText({ memory_estimate_mb: 300, memory_estimate_source: "stats" })).toBe("needs ~300 MB (recent usage)");
+        expect(stackMemoryText({ memory_estimate_mb: 512, memory_estimate_source: "default" })).toBe("needs ~512 MB (default)");
+        expect(stackMemoryText({ memory_estimate_mb: 512, memory_estimate_source: "guess" })).toBe("needs ~512 MB (guess)");
+        expect(stackMemoryText({ memory_estimate_mb: 0 })).toBe("needs ~0 MB");
+        expect(stackMemoryText({})).toBeNull();
+    });
+    it("describes a target's free and remaining memory", () => {
+        expect(targetMemoryText({ free_memory_mb: 8192, remaining_free_mb: 6656.5 })).toBe("8.0 GB free, 6.5 GB left");
+        expect(targetMemoryText({ free_memory_mb: 8192 })).toBe("8.0 GB free");
+        expect(targetMemoryText({ remaining_free_mb: 0 })).toBe("0 MB left");
+        expect(targetMemoryText({})).toBeNull();
+    });
+    it("sums a move target: earlier servers only when they reserved some", () => {
+        const t = { worker_id: 9, worker_name: "w9", server_id: 2, free_memory_mb: 8192, reserved_mb: 1024, assigned_mb: 1536, remaining_free_mb: 5632, stacks: ["web"] };
+        expect(moveTargetText(t)).toBe("8.0 GB free − 1.0 GB earlier servers − 1.5 GB this plan = 5.5 GB left");
+        expect(moveTargetText({ ...t, reserved_mb: 0, remaining_free_mb: 6656 })).toBe("8.0 GB free − 1.5 GB this plan = 6.5 GB left");
+    });
+    it("planMoves carries each moving stack's estimate", () => {
+        const moves = planMoves({ workers: [{ worker_id: 1, name: "w1", connected: true, databases: [], stacks: [
+            { stack_id: 3, name: "web", movable: true, will_move: true, move_target: null, memory_estimate_mb: 2048, memory_estimate_source: "limits" } as never,
+        ] }] });
+        expect(moves[0].memory).toBe("needs ~2.0 GB (compose limits)");
     });
 });
