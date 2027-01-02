@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServerOpPlan } from "@/types";
-import { confirmMatches, diffPlans, formatCountdown, formatDuration, isTrackedKind, maintenanceLeftOn, msUntilExpiry, opKindLabel, opPriority, opSteps, opTimeline, planExpired, planMoves, runRefusals, stuckItems } from "./serverops";
+import { confirmMatches, diffPlans, formatCountdown, formatDuration, isTrackedKind, maintenanceLeftOn, msUntilExpiry, opKindLabel, opPriority, opSteps, opTimeline, planExpired, planMoves, runRefusals, stuckItems, adoptedPlanVMs } from "./serverops";
 
 describe("opTimeline", () => {
     it("swaps the work step by kind", () => {
@@ -168,5 +168,17 @@ describe("move stateless", () => {
         const e = (p: ServerOpPlan) => ({ plan_id: "x", operation_id: 1, server_id: 1, expires_at: "", plan: p });
         expect(diffPlans({ plans: [e({ ...base, workers: w(false) })] }, { plans: [e({ ...base, workers: w(true) })] })[0].changes)
             .toEqual(["Stacks added: web on w1 (moves to w9)", "Stacks gone: web on w1"]);
+    });
+});
+
+describe("adoptedPlanVMs (APL-1369)", () => {
+    it("is the adopted managed VMs' ids; a missing origin is created", () => {
+        const vms = [
+            { vm_id: 1, name: "a", status: "online", state: "Running", running: true, worker_id: 3, origin: "adopted" },
+            { vm_id: 2, name: "b", status: "online", state: "Running", running: true, worker_id: 4, origin: "created" },
+            { vm_id: 5, name: "c", status: "stopped", state: "Off", running: false, worker_id: null },
+        ];
+        expect([...adoptedPlanVMs({ managed_vms: vms })]).toEqual([1]);
+        expect(adoptedPlanVMs({ managed_vms: null }).size).toBe(0);
     });
 });

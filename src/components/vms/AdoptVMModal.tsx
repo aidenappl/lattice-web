@@ -58,19 +58,19 @@ export function AdoptVMModal({ open, onClose, serverID, vm, onAdopted }: {
     let live = true;
     void Promise.all([reqGetWorkers(), reqGetVMs()]).then(([w, v]) => {
       if (!live) return;
-      if (w.success) setWorkers(w.data ?? []);
-      if (v.success) setLiveVMs(v.data ?? []);
+      const ws = w.success ? (w.data ?? []) : [];
+      const vs = v.success ? (v.data ?? []) : [];
+      setWorkers(ws);
+      setLiveVMs(vs);
+      // Preselect the worker the API would match.
+      const m = vm ? matchAdoptWorker(vm, ws, takenWorkers(vs)) : null;
+      if (m?.worker_id != null) setPick(String(m.worker_id));
       setLoaded(true);
     });
     return () => {
       live = false;
     };
-  }, [open, vm?.hv_id]);
-
-  // Preselect the worker the API would match, once the lists are in.
-  useEffect(() => {
-    if (loaded && match?.worker_id != null) setPick(String(match.worker_id));
-  }, [loaded, match?.worker_id]);
+  }, [open, vm]);
 
   const vmID = current?.id;
   useAdminSocket(
