@@ -35,10 +35,11 @@ export type PlanMoveTarget = {
     worker_id: number;
     worker_name: string;
     server_id: number | null;
-    free_memory_mb: number;
+    /** null when the worker reports no free memory (then nothing is placed there). */
+    free_memory_mb: number | null;
     reserved_mb: number;
     assigned_mb: number;
-    remaining_free_mb: number;
+    remaining_free_mb: number | null;
     stacks: string[] | null;
 };
 
@@ -139,6 +140,8 @@ export type ServerOperation = {
     ack_unmanaged_vms: boolean;
     /** The run moves stateless stacks first (move_stacks step). */
     move_stateless?: boolean;
+    /** Planned with accept_stateful_downtime (APL-1388): a run must send the same value. */
+    accept_stateful_downtime?: boolean;
     created_by_user_id: number | null;
     expires_at: string;
     started_at: string | null;
@@ -155,4 +158,7 @@ export type ServerOpRefusal = {
     requires_unmanaged_ack: boolean;
     unmanaged_vms: PlanUnmanagedVM[] | null;
     workers: PlanWorker[] | null;
+    /** APL-1388: what would go down now; a run refuses anything not in its plan's downtime[]. */
+    requires_downtime_ack?: boolean;
+    downtime?: PlanDowntimeItem[] | null;
 };

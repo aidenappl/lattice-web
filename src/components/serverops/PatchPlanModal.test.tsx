@@ -230,6 +230,19 @@ describe("PatchPlanModal accept downtime (APL-1388)", () => {
   });
 });
 
+describe("PatchPlanModal run refusal with downtime (APL-1388)", () => {
+  it("lists what would go down that the plan didn't accept", async () => {
+    runOne.mockResolvedValue({ success: false, status: 409, error: "conflict", error_message: "the run is refused", error_code: 1000, data: { refusals: { sterling: {
+      server_id: 1, reason: "stacks or databases would go down that the plan didn't list: re-plan", blockers: [], requires_unmanaged_ack: false, unmanaged_vms: [], workers: [],
+      requires_downtime_ack: true, downtime: [{ kind: "database", name: "GEODB", worker_id: 3, worker: "geo-worker", why: "managed database" }] } } } });
+    render(<PatchPlanModal open onClose={() => {}} kind="patch" serverIDs={[1]} />);
+    await screen.findByLabelText("Plan for sterling");
+    fireEvent.change(screen.getByLabelText("Type sterling to confirm"), { target: { value: "sterling" } });
+    fireEvent.click(screen.getByRole("button", { name: "Patch" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("goes down with the host: database GEODB on geo-worker: managed database");
+  });
+});
+
 describe("PatchPlanModal memory estimates and targets (APL-1389)", () => {
   it("shows each moving stack's estimate, its target's memory left, the targets' totals and no-fit reasons verbatim", async () => {
     planOne.mockImplementation(() => {

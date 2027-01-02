@@ -253,6 +253,8 @@ describe("memory estimates and targets (APL-1389)", () => {
         const t = { worker_id: 9, worker_name: "w9", server_id: 2, free_memory_mb: 8192, reserved_mb: 1024, assigned_mb: 1536, remaining_free_mb: 5632, stacks: ["web"] };
         expect(moveTargetText(t)).toBe("8.0 GB free − 1.0 GB earlier servers − 1.5 GB this plan = 5.5 GB left");
         expect(moveTargetText({ ...t, reserved_mb: 0, remaining_free_mb: 6656 })).toBe("8.0 GB free − 1.5 GB this plan = 6.5 GB left");
+        expect(moveTargetText({ ...t, remaining_free_mb: null })).toBe("8.0 GB free − 1.0 GB earlier servers − 1.5 GB this plan");
+        expect(moveTargetText({ ...t, free_memory_mb: null, remaining_free_mb: null })).toBe("free memory unknown");
     });
     it("planMoves carries each moving stack's estimate", () => {
         const moves = planMoves({ workers: [{ worker_id: 1, name: "w1", connected: true, databases: [], stacks: [

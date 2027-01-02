@@ -187,6 +187,7 @@ function Refusals({ refusals }: { refusals: Record<string, ServerOpRefusal> }) {
           <div className="text-primary">{name}: <span className="text-secondary">{r.reason}</span></div>
           <ul className="pl-4 list-disc text-secondary">
             {(r.blockers ?? []).map((b) => <li key={b}>{b}</li>)}
+            {(r.downtime ?? []).map((d) => <li key={`dt-${d.kind}-${d.worker_id}-${d.name}`}>goes down with the host: {downtimeText(d)}</li>)}
             {stuckItems(r).map((i) => (
               <li key={`${i.kind}-${i.name}`}>
                 {i.kind === "stack" && i.stackID ? <Link href={`/stacks/${i.stackID}`} className="text-info hover:underline">{i.name}</Link> : `database ${i.name}`}

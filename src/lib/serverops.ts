@@ -180,10 +180,15 @@ export function targetMemoryText(t: Pick<PlanTarget, "free_memory_mb" | "remaini
     return parts.length > 0 ? parts.join(", ") : null;
 }
 
-/** "6.5 GB free − 1.0 GB earlier servers − 2.0 GB this plan = 3.5 GB left" */
+/**
+ * "6.5 GB free − 1.0 GB earlier servers − 2.0 GB this plan = 3.5 GB left";
+ * "free memory unknown" when the worker reports none.
+ */
 export function moveTargetText(t: PlanMoveTarget): string {
+    if (t.free_memory_mb == null) return "free memory unknown";
     const earlier = t.reserved_mb > 0 ? ` − ${formatMB(t.reserved_mb)} earlier servers` : "";
-    return `${formatMB(t.free_memory_mb)} free${earlier} − ${formatMB(t.assigned_mb)} this plan = ${formatMB(t.remaining_free_mb)} left`;
+    const left = t.remaining_free_mb != null ? ` = ${formatMB(t.remaining_free_mb)} left` : "";
+    return `${formatMB(t.free_memory_mb)} free${earlier} − ${formatMB(t.assigned_mb)} this plan${left}`;
 }
 
 /** A move_stateless plan's stacks that the run moves first, with where to and what starts empty there. */
