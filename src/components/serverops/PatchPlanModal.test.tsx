@@ -90,3 +90,25 @@ describe("PatchPlanModal adopted VMs (APL-1369)", () => {
     expect(section).toHaveTextContent("web");
   });
 });
+
+describe("PatchPlanModal ephemeral volumes (APL-1376)", () => {
+  it("shows the move note with the volumes recreated empty, and the API's specific blockers verbatim", async () => {
+    planOne.mockImplementation(() => {
+      const p = plans(true);
+      const w = p.plans[0].plan.workers![0];
+      w.stacks = [
+        { ...(w.stacks![0] as object), name: "monitor", stack_id: 3, ephemeral_volumes: ["spool", "cache"], move_note: "moves (ephemeral volumes recreated empty)" } as never,
+        { stack_id: 4, name: "files", movable: false, will_move: false, targets: [], ephemeral_volumes: ["tmp"],
+          reasons: ["named volumes: data", "service app bind-mounts /srv/files (bind mounts never move)"] } as never,
+      ];
+      return Promise.resolve({ success: true, data: p });
+    });
+    render(<PatchPlanModal open onClose={() => {}} kind="patch" serverIDs={[1]} />);
+    await screen.findByLabelText("Plan for sterling");
+    expect(screen.getAllByText("· moves (ephemeral volumes recreated empty): spool, cache")).toHaveLength(2);
+    expect(screen.getByLabelText("Moves for sterling")).toHaveTextContent("monitor: w1 → w9 · moves (ephemeral volumes recreated empty): spool, cache");
+    const files = screen.getByRole("link", { name: "files" }).closest("li")!;
+    expect(files).toHaveTextContent("named volumes: data; service app bind-mounts /srv/files (bind mounts never move)");
+    expect(files).toHaveTextContent("ephemeral (recreated empty on a move): tmp");
+  });
+});

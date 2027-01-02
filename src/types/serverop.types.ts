@@ -31,6 +31,13 @@ export type PlanStack = {
     /** move_stateless plans: the run moves this stack to move_target before maintenance. */
     will_move?: boolean;
     move_target?: PlanTarget | null;
+    /**
+     * Named volumes recreated empty when the stack moves (APL-1376, lattice-api v1.21.0: monitor
+     * spools, caches); they don't block a move. [] when none; missing from older APIs.
+     */
+    ephemeral_volumes?: string[] | null;
+    /** "moves (ephemeral volumes recreated empty)" when it will move with ephemeral volumes. */
+    move_note?: string;
 };
 
 export type PlanWorker = { worker_id: number; name: string; connected: boolean; vm_id?: number; stacks: PlanStack[] | null; databases: string[] | null };

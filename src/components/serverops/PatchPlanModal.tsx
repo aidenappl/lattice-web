@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { reqPlanRollingPatch, reqPlanServerOp, reqRunRollingPatch, reqRunServerOp } from "@/services/serverops.service";
 import { kbLink } from "@/lib/servers";
-import { adoptedPlanVMs, confirmMatches, diffPlans, formatCountdown, formatDuration, msUntilExpiry, planExpired, planMoves, runRefusals, stuckItems } from "@/lib/serverops";
+import { adoptedPlanVMs, confirmMatches, diffPlans, stackMoveNote, formatCountdown, formatDuration, msUntilExpiry, planExpired, planMoves, runRefusals, stuckItems } from "@/lib/serverops";
 import { formatMB } from "@/lib/servers";
 import { ToneText } from "@/components/servers/ServerUI";
 
@@ -81,6 +81,8 @@ function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: bo
                       ) : (s.targets ?? []).length > 0 && (
                         <span className="text-secondary"> · to {s.targets!.map((t) => `${t.worker_name}${t.in_rolling_set && rolling ? " (in this run)" : ""}`).join(", ")}</span>
                       )}
+                      {s.will_move && stackMoveNote(s) && <ToneText tone="warn"> · {stackMoveNote(s)}</ToneText>}
+                      {!s.will_move && (s.ephemeral_volumes ?? []).length > 0 && <span className="text-muted"> · ephemeral (recreated empty on a move): {s.ephemeral_volumes!.join(", ")}</span>}
                       {s.only_targets_in_rolling_set && <ToneText tone="warn"> · only targets are in this run</ToneText>}
                     </li>
                   ))}
@@ -125,7 +127,7 @@ function MoveSummary({ entry }: { entry: ServerOpPlanEntry }) {
       <div className="text-[11px] uppercase tracking-wider text-muted">Moved first ({moves.length})</div>
       {moves.length === 0 ? <div className="text-secondary">No stateless stack needs moving.</div> : (
         <ul className="text-secondary space-y-0.5">
-          {moves.map((m) => <li key={m.stackID}>{m.name}: {m.from} → {m.target?.worker_name ?? "no target"}</li>)}
+          {moves.map((m) => <li key={m.stackID}>{m.name}: {m.from} → {m.target?.worker_name ?? "no target"}{m.note && <ToneText tone="warn"> · {m.note}</ToneText>}</li>)}
         </ul>
       )}
     </div>
