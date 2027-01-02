@@ -5,6 +5,13 @@ import { fetchApi } from "./api.service";
 // (the API answers 4031 to API tokens); reads are open to any signed-in role.
 // A run's 409 keeps data.refusals in ApiError.data.
 
+/**
+ * Planning asks the host and sizes every stack (APL-1389), which can take far
+ * longer than the client's default 10 s: on Sterling with lattice-api v1.22.0
+ * it took 17-21 s. A plan request waits this long instead.
+ */
+export const PLAN_TIMEOUT_MS = 90_000;
+
 /** The flags that are set, as body fields (the API reads a missing one as false). */
 export function planFlagsBody(flags: ServerOpPlanFlags): ServerOpPlanFlags {
     return { ...(flags.move_stateless ? { move_stateless: true } : {}), ...(flags.accept_stateful_downtime ? { accept_stateful_downtime: true } : {}) };
@@ -17,11 +24,11 @@ export function planFlagsBody(flags: ServerOpPlanFlags): ServerOpPlanFlags {
  */
 export const reqPlanServerOp = (serverID: number, kind: ServerOpKind, flags: ServerOpPlanFlags = {}) => {
     const data = planFlagsBody(flags);
-    return fetchApi<ServerOpPlans>({ method: "POST", url: `/admin/servers/${serverID}/${kind}/plan`, data: Object.keys(data).length > 0 ? data : undefined });
+    return fetchApi<ServerOpPlans>({ method: "POST", url: `/admin/servers/${serverID}/${kind}/plan`, data: Object.keys(data).length > 0 ? data : undefined, timeout: PLAN_TIMEOUT_MS });
 };
 
 export const reqPlanRollingPatch = (serverIDs: number[], flags: ServerOpPlanFlags = {}) =>
-    fetchApi<ServerOpPlans>({ method: "POST", url: "/admin/servers/patch/plan", data: { server_ids: serverIDs, ...planFlagsBody(flags) } });
+    fetchApi<ServerOpPlans>({ method: "POST", url: "/admin/servers/patch/plan", data: { server_ids: serverIDs, ...planFlagsBody(flags) }, timeout: PLAN_TIMEOUT_MS });
 
 /** accept_stateful_downtime must match the plan's (409 4116 server_plan_mismatch otherwise). */
 export const reqRunServerOp = (serverID: number, kind: ServerOpKind, body: { plan_id: string; confirm_name: string; ack_unmanaged_vms?: boolean } & ServerOpPlanFlags) =>

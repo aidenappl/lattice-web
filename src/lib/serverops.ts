@@ -182,10 +182,12 @@ export function targetMemoryText(t: Pick<PlanTarget, "free_memory_mb" | "remaini
 
 /**
  * "6.5 GB free − 1.0 GB earlier servers − 2.0 GB this plan = 3.5 GB left";
- * "free memory unknown" when the worker reports none.
+ * "1.5 GB free, nothing moved here" when no stack goes there; "free memory
+ * unknown" when the worker reports none.
  */
 export function moveTargetText(t: PlanMoveTarget): string {
     if (t.free_memory_mb == null) return "free memory unknown";
+    if (t.reserved_mb <= 0 && t.assigned_mb <= 0) return `${formatMB(t.free_memory_mb)} free, nothing moved here`;
     const earlier = t.reserved_mb > 0 ? ` − ${formatMB(t.reserved_mb)} earlier servers` : "";
     const left = t.remaining_free_mb != null ? ` = ${formatMB(t.remaining_free_mb)} left` : "";
     return `${formatMB(t.free_memory_mb)} free${earlier} − ${formatMB(t.assigned_mb)} this plan${left}`;

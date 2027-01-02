@@ -165,7 +165,7 @@ function AcceptDowntime({ plans, checked, disabled, onChange }: { plans: ServerO
         </span>
       </label>
       {servers.length > 0 && (
-        <ul className="mt-1 pl-6 text-xs text-secondary space-y-1" aria-label="Goes down with the host">
+        <ul className="mt-1 pl-6 text-xs text-secondary space-y-1 max-h-56 overflow-auto" aria-label="Goes down with the host">
           {servers.map((s) => (
             <li key={s.server}>
               <span className="text-primary">{s.server}</span>
