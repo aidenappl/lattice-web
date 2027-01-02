@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { reqPlanRollingPatch, reqPlanServerOp, reqRunRollingPatch, reqRunServerOp } from "@/services/serverops.service";
 import { kbLink } from "@/lib/servers";
-import { confirmMatches, diffPlans, formatCountdown, formatDuration, msUntilExpiry, planExpired, planMoves, runRefusals, stuckItems } from "@/lib/serverops";
+import { adoptedPlanVMs, confirmMatches, diffPlans, formatCountdown, formatDuration, msUntilExpiry, planExpired, planMoves, runRefusals, stuckItems } from "@/lib/serverops";
 import { formatMB } from "@/lib/servers";
 import { ToneText } from "@/components/servers/ServerUI";
 
@@ -20,6 +20,8 @@ function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: bo
   const updates = p.updates ?? [];
   const workers = p.workers ?? [];
   const unmanaged = p.unmanaged_vms ?? [];
+  const adopted = adoptedPlanVMs(p);
+  const noWorker = new Set(p.going_down_vms ?? []);
   return (
     <section className="rounded-md border border-border p-3 space-y-3 text-sm" aria-label={`Plan for ${p.server_name}`}>
       <div className="flex items-center justify-between gap-2">
@@ -63,7 +65,7 @@ function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: bo
             {workers.map((w) => (
               <li key={w.worker_id}>
                 <Link href={`/workers/${w.worker_id}`} className="text-primary hover:text-info">{w.name}</Link>
-                {w.vm_id && <Link href={`/vms/${w.vm_id}`} className="text-muted hover:text-info"> · VM #{w.vm_id}</Link>}
+                {w.vm_id && <Link href={`/vms/${w.vm_id}`} className="text-muted hover:text-info"> · {adopted.has(w.vm_id) ? "adopted " : ""}VM #{w.vm_id}</Link>}
                 {!w.connected && <span className="text-muted"> · offline</span>}
                 {(w.stacks ?? []).length === 0 && (w.databases ?? []).length === 0 && <span className="text-muted"> · nothing running</span>}
                 <ul className="pl-3 mt-0.5 space-y-0.5">
@@ -87,7 +89,11 @@ function PlanSection({ entry, rolling }: { entry: ServerOpPlanEntry; rolling: bo
               </li>
             ))}
             {(p.managed_vms ?? []).filter((v) => v.worker_id == null).map((v) => (
-              <li key={v.vm_id}><Link href={`/vms/${v.vm_id}`} className="text-primary hover:text-info">{v.name}</Link> <span className="text-muted">({v.state})</span></li>
+              <li key={v.vm_id}>
+                <Link href={`/vms/${v.vm_id}`} className="text-primary hover:text-info">{v.name}</Link> <span className="text-muted">({v.state})</span>
+                {adopted.has(v.vm_id) && <span className="text-info"> · adopted</span>}
+                {noWorker.has(v.name) && <span className="text-secondary"> · no worker: what it runs goes down unmanaged</span>}
+              </li>
             ))}
           </ul>
         )}

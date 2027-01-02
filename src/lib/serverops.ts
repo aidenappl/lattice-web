@@ -199,6 +199,11 @@ function setDiff(label: string, before: string[], after: string[]): string[] {
     return out;
 }
 
+/** The plan's adopted VMs by id (APL-1369): they go down like created ones, and their workers drain the same way. */
+export function adoptedPlanVMs(plan: Pick<ServerOpPlan, "managed_vms">): Set<number> {
+    return new Set((plan.managed_vms ?? []).filter((v) => v.origin === "adopted").map((v) => v.vm_id));
+}
+
 function planVMs(p: ServerOpPlan): string[] {
     return [...(p.managed_vms ?? []).map((v) => v.name), ...(p.unmanaged_vms ?? []).map((v) => `${v.name} (unmanaged)`)];
 }

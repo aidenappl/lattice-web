@@ -92,6 +92,33 @@ export function hostOpErrorText(err: Pick<ApiError, "status" | "error_code" | "e
     return err.error_message || "The host refused the command.";
 }
 
+/**
+ * An adopt or release refusal (APL-1369) as one sentence: 4115 vm_adopted
+ * (destroy, resize or retry of an adopted VM), the host's vm_adopt answers
+ * (vm_already_adopted with the other marker's id, vm_not_found, vm_busy) and
+ * the API's own 409s (a marker already there, the MAC taken). Anything else
+ * keeps the API's message.
+ */
+export function adoptErrorText(err: Pick<ApiError, "error_code" | "error_message" | "data">): string {
+    const d = (err.data && typeof err.data === "object" ? err.data : {}) as Record<string, unknown>;
+    if (err.error_code === 4115 || d.code === "vm_adopted") {
+        const verb = ({ destroy: "destroyed", resize: "resized", retry: "retried" } as Record<string, string>)[String(d.op)] ?? "changed that way";
+        return `Lattice didn't build this VM, so it can't be ${verb}: release it to stop managing it.`;
+    }
+    switch (d.host_error) {
+        case "vm_already_adopted":
+            return `The host says the VM already carries another Lattice marker${typeof d.other_lattice_vm_id === "number" ? ` (lattice-vm:${d.other_lattice_vm_id})` : ""}: release that VM record first.`;
+        case "vm_not_found":
+            return "The host no longer has this VM. Refresh capacity and try again.";
+        case "vm_busy":
+            return "The host is busy with another job for this VM. Try again in a moment.";
+    }
+    if (typeof d.lattice_vm_id === "number") return `The VM already carries a Lattice marker (lattice-vm:${d.lattice_vm_id}).`;
+    if (typeof d.mac === "string") return `Another Lattice VM already has this VM's MAC (${d.mac}).`;
+    if (err.error_code === 4031) return "Adopting and releasing need an admin signed in through the browser.";
+    return err.error_message || "The request failed.";
+}
+
 /** A build's latest progress (report.progress, every ~15 s): {line, minutes, state}. */
 export function buildProgress(report: Record<string, unknown> | null | undefined): { line?: string; minutes?: number; state?: string } | null {
     const p = report?.progress;

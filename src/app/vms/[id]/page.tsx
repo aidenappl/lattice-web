@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import type { Server, VM, VMSpec } from "@/types";
-import { reqDestroyVM, reqGetVM, reqResizeVM, reqRetryVM, reqStartVM, reqStopVM } from "@/services/vms.service";
+import { reqDestroyVM, reqGetVM, reqReleaseVM, reqResizeVM, reqRetryVM, reqStartVM, reqStopVM } from "@/services/vms.service";
 import { reqGetServer } from "@/services/servers.service";
 import { PageLoader } from "@/components/ui/loading";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ import { useUser } from "@/store/hooks";
 import { isAdmin, timeAgo } from "@/lib/utils";
 import { formatMB } from "@/lib/servers";
 import { tokenRotationView } from "@/lib/hostops";
-import { destroyBlockers, destroyConfirmed, formatSpec, vmCreatedBy, vmErrorMessage, vmInFlight, vmStatusTone } from "@/lib/vms";
+import { destroyBlockers, destroyConfirmed, formatSpec, vmAdopted, vmCreatedBy, vmErrorMessage, vmInFlight, vmStatusTone } from "@/lib/vms";
 import { KV, Panel, ToneText } from "@/components/servers/ServerUI";
 import { VMProgress } from "@/components/vms/VMProgress";
 
@@ -38,6 +38,8 @@ export default function VMDetailPage() {
   const [destroyOpen, setDestroyOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [blockers, setBlockers] = useState<string[]>([]);
+  const [releaseOpen, setReleaseOpen] = useState(false);
+  const [releaseReason, setReleaseReason] = useState("");
 
   const load = useCallback(async () => {
     const res = await reqGetVM(id);
@@ -101,6 +103,20 @@ export default function VMDetailPage() {
     } else setBlockers(destroyBlockers(res));
   };
 
+  const doRelease = async () => {
+    if (!vm) return;
+    setBusy("release");
+    const res = await reqReleaseVM(vm.id, releaseReason.trim() ? { reason: releaseReason.trim() } : {});
+    setBusy(null);
+    if (!res.success) {
+      toast.error(vmErrorMessage(res));
+      return;
+    }
+    setVM(res.data);
+    setReleaseOpen(false);
+    toast.success(res.status === 202 ? "Release sent; waiting for the host" : "Released: Lattice no longer manages this VM");
+  };
+
   const doResize = async () => {
     if (!vm) return;
     const change: Partial<VMSpec> = {};
@@ -115,6 +131,7 @@ export default function VMDetailPage() {
   if (!vm) return <PageLoader />;
 
   const destroyed = vm.status === "destroyed";
+  const adopted = vmAdopted(vm);
   const rotation = tokenRotationView(vm);
 
   return (
@@ -133,27 +150,42 @@ export default function VMDetailPage() {
         </div>
         {admin && !destroyed && (
           <div className="flex gap-2 flex-wrap">
-            {vm.status === "failed" && <Button size="sm" loading={busy === "retry"} onClick={() => act("retry", () => reqRetryVM(vm.id), "Retrying")}>Retry</Button>}
+            {vm.status === "failed" && !adopted && <Button size="sm" loading={busy === "retry"} onClick={() => act("retry", () => reqRetryVM(vm.id), "Retrying")}>Retry</Button>}
             {vm.status === "stopped" && <Button size="sm" variant="secondary" loading={busy === "start"} onClick={() => act("start", () => reqStartVM(vm.id), "Starting")}>Start</Button>}
             {vm.status === "online" && <Button size="sm" variant="secondary" loading={busy === "stop"} onClick={() => act("stop", () => reqStopVM(vm.id), "Stopping")}>Stop</Button>}
-            {(vm.status === "online" || vm.status === "stopped") && (
+            {!adopted && (vm.status === "online" || vm.status === "stopped") && (
               <Button size="sm" variant="secondary" onClick={() => { setResize({ vcpu: vm.vcpu, ram_mb: vm.ram_mb, disk_gb: vm.disk_gb }); setResizeOpen(true); }}>Resize</Button>
             )}
-            <Button size="sm" variant="destructive" onClick={() => { setTyped(""); setBlockers([]); setDestroyOpen(true); }}>Destroy</Button>
+            {adopted ? (
+              vm.status !== "pending" && <Button size="sm" variant="secondary" onClick={() => { setReleaseReason(""); setReleaseOpen(true); }}>Release</Button>
+            ) : (
+              <Button size="sm" variant="destructive" onClick={() => { setTyped(""); setBlockers([]); setDestroyOpen(true); }}>Destroy</Button>
+            )}
           </div>
         )}
       </div>
 
       <div className="py-6 space-y-4">
-        {vm.status !== "online" && !destroyed && (
+        {adopted && vm.status === "pending" && (
+          <Panel title="Adopting">
+            <p className="p-4 text-sm text-secondary" role="status">Waiting for lattice-host to add the lattice-vm:{vm.id} marker to the VM&apos;s Notes. Nothing else on the VM changes.</p>
+          </Panel>
+        )}
+        {!adopted && vm.status !== "online" && !destroyed && (
           <Panel title="Provisioning">
             <div className="p-4"><VMProgress vm={vm} /></div>
           </Panel>
         )}
+        {adopted && vm.error && (vm.status === "destroyed" || vm.status === "failed") && (
+          <p className="text-sm text-failed" role="alert">{vm.error}</p>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Panel title="VM">
             <dl className="px-4 py-3 text-sm">
-              <KV label="Image" mono>{vm.image}</KV>
+              <KV label="Origin">
+                {adopted ? <span title="An existing Hyper-V VM Lattice manages but did not build: it is started, stopped and released, never resized or destroyed">adopted</span> : "created by Lattice"}
+              </KV>
+              {!adopted && <KV label="Image" mono>{vm.image}</KV>}
               <KV label="vCPU">{vm.vcpu}</KV>
               <KV label="RAM">{formatMB(vm.ram_mb)}</KV>
               <KV label="Disk">{vm.disk_gb} GB</KV>
@@ -170,7 +202,8 @@ export default function VMDetailPage() {
               <KV label="Reason">{vm.reason ?? "—"}</KV>
               <KV label="When">{new Date(vm.created_at).toLocaleString()} ({timeAgo(vm.created_at)})</KV>
               {vm.online_at && <KV label="Online since">{new Date(vm.online_at).toLocaleString()}</KV>}
-              {vm.destroyed_at && <KV label="Destroyed">{new Date(vm.destroyed_at).toLocaleString()}</KV>}
+              {vm.destroyed_at && <KV label={vm.destroy_reason === "released" ? "Released" : "Destroyed"}>{new Date(vm.destroyed_at).toLocaleString()}</KV>}
+              {vm.destroy_reason && vm.destroy_reason !== "released" && <KV label="Why">{vm.destroy_reason}</KV>}
               <KV label="Plan" mono>{vm.plan_id}</KV>
               {rotation && (
                 <KV label="Seed token">
@@ -198,6 +231,19 @@ export default function VMDetailPage() {
           <Input id="rs-vcpu" label="vCPU" type="number" min={1} value={resize.vcpu} onChange={(e) => setResize({ ...resize, vcpu: Number(e.target.value) })} />
           <Input id="rs-ram" label="RAM (MB)" type="number" step={1024} value={resize.ram_mb} onChange={(e) => setResize({ ...resize, ram_mb: Number(e.target.value) })} />
           <Input id="rs-disk" label="Disk (GB)" type="number" min={vm.disk_gb} value={resize.disk_gb} onChange={(e) => setResize({ ...resize, disk_gb: Number(e.target.value) })} />
+        </div>
+      </Modal>
+
+      <Modal open={releaseOpen} onClose={() => setReleaseOpen(false)} title={`Release ${vm.name}?`} widthClass="max-w-md"
+        description="Lattice stops managing this VM. The Hyper-V VM is untouched: it keeps running, and its disks and configuration stay as they are. Only the lattice-vm marker is removed from its Notes."
+        footer={<><Button variant="ghost" onClick={() => setReleaseOpen(false)}>Cancel</Button>
+          <Button loading={busy === "release"} onClick={doRelease}>Release VM</Button></>}>
+        <div className="space-y-3 text-sm text-secondary">
+          <p>
+            {vm.worker_id ? <>Its worker <Link href={`/workers/${vm.worker_id}`} className="text-info hover:underline">#{vm.worker_id}</Link> stays, with its tokens and stacks, but is no longer tied to this server, so patch runs stop draining it.</>
+              : "No worker is bound to it."} You can adopt the VM again later from the server&apos;s VMs tab.
+          </p>
+          <Input id="release-reason" label="Reason (optional)" value={releaseReason} maxLength={512} onChange={(e) => setReleaseReason(e.target.value)} />
         </div>
       </Modal>
 

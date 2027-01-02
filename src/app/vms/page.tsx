@@ -12,12 +12,12 @@ import { useAdminSocket } from "@/hooks/useAdminSocket";
 import { useUser } from "@/store/hooks";
 import { isAdmin, timeAgo } from "@/lib/utils";
 import { formatMB } from "@/lib/servers";
-import { vmCreatedBy, vmStatusTone } from "@/lib/vms";
+import { vmAdopted, vmCreatedBy, vmStatusTone } from "@/lib/vms";
 import { ToneText } from "@/components/servers/ServerUI";
 import { NewWorkerModal } from "@/components/vms/NewWorkerModal";
 import { AgentProvisioningPanel } from "@/components/vms/AgentProvisioningPanel";
 
-/** Worker VMs Lattice created on its servers (APL-930). */
+/** Worker VMs Lattice created on its servers (APL-930) or adopted there (APL-1369). */
 export default function VMsPage() {
   const user = useUser();
   const admin = isAdmin(user);
@@ -62,7 +62,7 @@ export default function VMsPage() {
       <div className="page-header">
         <div className="flex-1">
           <div className="page-title">VMs</div>
-          <div className="page-subtitle">Worker VMs Lattice creates on its servers</div>
+          <div className="page-subtitle">Worker VMs Lattice creates on its servers, and existing VMs it adopted</div>
         </div>
         {admin && <Button onClick={() => setCreating(true)}>New worker</Button>}
       </div>
@@ -79,14 +79,18 @@ export default function VMsPage() {
           <div className="panel">
             <table className="data-table">
               <thead>
-                <tr><th>Name</th><th>Server</th><th>Status</th><th>Size</th><th className="hidden md:table-cell">IP</th><th className="hidden lg:table-cell">Created</th></tr>
+                <tr><th>Name</th><th>Origin</th><th>Server</th><th>Status</th><th>Size</th><th className="hidden md:table-cell">IP</th><th className="hidden lg:table-cell">Created</th></tr>
               </thead>
               <tbody>
                 {vms.length === 0 ? (
-                  <tr><td colSpan={6} className="text-center text-sm text-muted !py-12">No VMs yet.{admin && " Use New worker to create one."}</td></tr>
+                  <tr><td colSpan={7} className="text-center text-sm text-muted !py-12">No VMs yet.{admin && " Use New worker to create one."}</td></tr>
                 ) : vms.map((vm) => (
                   <tr key={vm.id} className="!cursor-default">
                     <td><Link href={`/vms/${vm.id}`} className="text-primary hover:text-info">{vm.name}</Link></td>
+                    <td className="text-xs">
+                      {vmAdopted(vm) ? <span className="text-info" title="An existing Hyper-V VM Lattice manages but did not build">adopted</span> : <span className="text-muted">created</span>}
+                      {vm.status === "destroyed" && vm.destroy_reason && <span className="text-muted"> · {vm.destroy_reason}</span>}
+                    </td>
                     <td className="text-xs"><Link href={`/servers/${vm.server_id}`} className="hover:text-info">{serverName.get(vm.server_id) ?? `#${vm.server_id}`}</Link></td>
                     <td className="text-xs">
                       <ToneText tone={vmStatusTone(vm.status)}>{vm.status}</ToneText>

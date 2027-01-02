@@ -6,12 +6,13 @@ import Link from "next/link";
 import toast from "react-hot-toast";
 import type {
   ServerAlerts, ServerCapacity, ServerDetail, ServerForecast, ServerHealthCheck, ServerInventoryData,
-  ServerRefreshTarget, ServerUpdates, ServerVM,
+  ServerRefreshTarget, ServerUpdates, ServerVM, VM,
 } from "@/types";
 import {
   reqGetServer, reqGetServerAlerts, reqGetServerCapacity, reqGetServerForecast, reqGetServerHealth, reqGetServerInventory,
   reqGetServerUpdates, reqGetServerVMs, reqRefreshServer,
 } from "@/services/servers.service";
+import { reqGetVMs } from "@/services/vms.service";
 import { PageLoader } from "@/components/ui/loading";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,7 +33,7 @@ import { ServerServicesTab } from "@/components/servers/ServerServicesTab";
 import { ServerSettingsTab } from "@/components/servers/ServerSettingsTab";
 import { ServerAlertsPanel } from "@/components/servers/ServerAlertsPanel";
 import { AgentOutdatedBadge } from "@/components/servers/ServerHostOps";
-import { agentUpdateTarget } from "@/lib/hostops";
+import { agentUpdateTarget, hostOpBlocked } from "@/lib/hostops";
 
 type Tab = "overview" | "metrics" | "hardware" | "vms" | "storage" | "network" | "updates" | "services" | "settings";
 
@@ -61,6 +62,7 @@ export default function ServerDetailPage() {
   const [health, setHealth] = useState<ServerHealthCheck[]>([]);
   const [updates, setUpdates] = useState<ServerUpdates | null>(null);
   const [vms, setVMs] = useState<ServerVM[]>([]);
+  const [latticeVMs, setLatticeVMs] = useState<VM[]>([]);
   const [capacity, setCapacity] = useState<ServerCapacity | null>(null);
   const [forecast, setForecast] = useState<ServerForecast | null>(null);
   const [alerts, setAlerts] = useState<ServerAlerts | null>(null);
@@ -80,8 +82,9 @@ export default function ServerDetailPage() {
     setError(null);
     setDetail(d.data);
     document.title = `Lattice - ${d.data.server.name}`;
-    const [inv, h, u, v, c, f] = await Promise.all([
+    const [inv, h, u, v, c, f, lv] = await Promise.all([
       reqGetServerInventory(id), reqGetServerHealth(id), reqGetServerUpdates(id), reqGetServerVMs(id), reqGetServerCapacity(id), reqGetServerForecast(id),
+      reqGetVMs({ server_id: id, include_destroyed: true }),
     ]);
     if (inv.success) setInventory(inv.data ? { data: inv.data.data, collected_at: inv.data.collected_at } : null);
     if (h.success) setHealth(h.data ?? []);
@@ -89,8 +92,15 @@ export default function ServerDetailPage() {
     if (v.success) setVMs(v.data ?? []);
     if (c.success) setCapacity(c.data);
     if (f.success) setForecast(f.data);
+    if (lv.success) setLatticeVMs(lv.data ?? []);
     await loadAlerts();
   }, [id, loadAlerts]);
+
+  const loadVMs = useCallback(async () => {
+    const [v, lv] = await Promise.all([reqGetServerVMs(id), reqGetVMs({ server_id: id, include_destroyed: true })]);
+    if (v.success) setVMs(v.data ?? []);
+    if (lv.success) setLatticeVMs(lv.data ?? []);
+  }, [id]);
 
   useEffect(() => {
     load();
@@ -98,6 +108,11 @@ export default function ServerDetailPage() {
 
   useAdminSocket(
     useCallback((e: AdminSocketEvent) => {
+      // vm_updated carries only the vm id: refetch this server's VM lists (Kind column, adopt outcomes).
+      if (e.type === "vm_updated") {
+        void loadVMs();
+        return;
+      }
       if (e.server_id !== id) return;
       if (e.type === "server_metrics" && e.payload) {
         const metrics = asHostMetrics(e.payload);
@@ -105,7 +120,7 @@ export default function ServerDetailPage() {
       } else if (e.type === "server_updated" || e.type === "server_connected" || e.type === "server_disconnected") {
         void load();
       }
-    }, [id, load]),
+    }, [id, load, loadVMs]),
   );
 
   const refresh = async (what: ServerRefreshTarget) => {
@@ -163,7 +178,10 @@ export default function ServerDetailPage() {
           {tab === "overview" && <ServerOverviewTab detail={detail} inventory={inventory?.data ?? null} health={health} vms={vms} canOperate={admin} />}
           {tab === "metrics" && <ServerMetricsTab serverID={id} history={updates?.history ?? []} />}
           {tab === "hardware" && <ServerHardwareTab inventory={inventory?.data ?? null} collectedAt={inventory?.collected_at ?? null} health={health} />}
-          {tab === "vms" && <ServerVMsTab vms={vms} live={detail.live?.metrics.vms ?? null} serverID={id} canCreate={admin} />}
+          {tab === "vms" && (
+            <ServerVMsTab vms={vms} live={detail.live?.metrics.vms ?? null} serverID={id} canCreate={admin} latticeVMs={latticeVMs}
+              adoptBlocked={hostOpBlocked(s, detail.connected, "hyperv")} onChanged={load} />
+          )}
           {tab === "storage" && <ServerStorageTab inventory={inventory?.data ?? null} report={capacity?.report?.data ?? null} forecast={forecast} storagePath={s.vm_storage_path} />}
           {tab === "network" && <ServerNetworkTab inventory={inventory?.data ?? null} live={detail.live?.metrics ?? null} />}
           {tab === "updates" && <ServerUpdatesTab server={s} updates={updates} canOperate={admin} />}

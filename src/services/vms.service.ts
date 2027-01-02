@@ -1,4 +1,4 @@
-import type { AgentProvisioning, VM, VMCreateRequest, VMPlan, VMPlanRequest, VMPreset, VMQuota, VMQuotaInput, VMSpec } from "@/types";
+import type { AgentProvisioning, VM, VMAdoptRequest, VMAdoptResult, VMCreateRequest, VMPlan, VMPlanRequest, VMPreset, VMQuota, VMQuotaInput, VMSpec } from "@/types";
 import { fetchApi } from "./api.service";
 
 // Worker VMs (APL-930). Plan needs editor; create, start, stop, resize, retry
@@ -32,6 +32,18 @@ export const reqResizeVM = (id: number, spec: Partial<VMSpec>) => fetchApi<VM>({
 export const reqRetryVM = (id: number) => fetchApi<VM>({ method: "POST", url: `/admin/vms/${id}/retry` });
 
 export const reqDestroyVM = (id: number) => fetchApi<VM>({ method: "DELETE", url: `/admin/vms/${id}` });
+
+// Adopt and release (APL-1369), session admin only (4031 for API tokens).
+// Both answer once the host did (adopt 201, release 200) or 202 after 30 s
+// while it hasn't; vm_updated follows when it does.
+
+/** Bring an existing Hyper-V VM under Lattice; worker_id omitted lets the API match one by IP, then name. */
+export const reqAdoptVM = (serverID: number, hvID: string, data: VMAdoptRequest) =>
+    fetchApi<VMAdoptResult>({ method: "POST", url: `/admin/servers/${serverID}/vms/${encodeURIComponent(hvID)}/adopt`, data });
+
+/** Stop managing an adopted VM: removes its lattice-vm marker only; the Hyper-V VM and the worker stay. */
+export const reqReleaseVM = (id: number, data: { reason?: string } = {}) =>
+    fetchApi<VM>({ method: "POST", url: `/admin/vms/${id}/release`, data });
 
 // Agent controls (APL-929): reads need admin, writes a signed-in admin
 // (RequireSessionAdmin, 4031 for API tokens).

@@ -12,6 +12,8 @@ export type Worker = {
     labels: string | null;
     pending_action: string | null;
     active: boolean;
+    /** The server whose VM this worker runs on (Lattice-created or adopted); null when not placed. */
+    server_id?: number | null;
     inserted_at: string;
     updated_at: string;
 };
